@@ -31,7 +31,7 @@
 </tr>
 <tr>
 <td><strong>Version</strong></td>
-<td><strong>1.5.4</strong></td>
+<td><strong>1.5.12</strong></td>
 </tr>
 <tr>
 <td><strong>Owner</strong></td>
@@ -39,12 +39,150 @@
 </tr>
 <tr>
 <td><strong>Last updated</strong></td>
-<td>2026-08-03</td>
+<td>2026-08-16</td>
+</tr>
+<tr>
+<td><strong>Downloads / releases</strong></td>
+<td><strong><a href="https://give.academy/GA-PDF-Editor/">give.academy/GA-PDF-Editor</a></strong></td>
 </tr>
 </table>
 <p>Internal <strong>offline-first</strong> PDF viewer and editor. Open PDFs or **<code>.gapdf</code><strong> projects, annotate, fill and design fillable AcroForm fields, run </strong>local OCR<strong>, and save either an editable project or a final PDF (annotations flattened; form fields remain fillable; optional password on export). Document bytes stay on the device — the app does </strong>not** upload content to a server.</p>
-<p><strong>Stack:</strong> Static HTML / CSS / vanilla JavaScript, PDF.js, pdf-lib, QPDF (WASM), html2canvas, Tesseract.js (vendored under <code>app/lib/</code>). Optional <strong>GA-PDF-Editor-SVC.exe</strong> localhost server for a clean HTTPS-free origin (PWA-friendly).</p>
-<p>See also: <strong><a href="VERSION">VERSION</a></strong> for semver notes.</p>
+<h3>Download releases (recommended)</h3>
+<p><strong>This repository is the source tree.</strong> Packaged builds (slim/full zip, ready-to-run) are published on the product site — not as git tags or <code>dist/</code> artifacts in this repo:</p>
+<p><strong>→ <a href="https://give.academy/GA-PDF-Editor/">https://give.academy/GA-PDF-Editor/</a></strong></p>
+<p>This GitHub tree is <strong>slim source only</strong> (app JS/CSS/HTML, packager, docs, SVC C sources). It does <strong>not</strong> include vendored <code>app/lib/*</code>, web fonts, or prebuilt <code>GA-PDF-Editor-SVC.exe</code> — those come from the download site or a one-time setup (below).</p>
+<p><strong>Stack:</strong> Static HTML / CSS / vanilla JavaScript, PDF.js, pdf-lib, QPDF (WASM), html2canvas, Tesseract.js (fetched into <code>app/lib/</code> by setup). Optional localhost SVC shell for a clean origin (PWA-friendly).</p>
+<p>See also: <strong><a href="VERSION">VERSION</a></strong> for semver notes &#183; <strong><a href="dev/HOW-TO.html">dev/HOW-TO.md</a></strong> for everyday use &#183; <strong><a href="dev/CHANGELOG-1.5.5.html">dev/CHANGELOG-1.5.5.md</a></strong> for this patch.</p>
+<hr>
+<h2>Getting started (from this source repo)</h2>
+<p>End users who only want to run the app should use a <strong><a href="https://give.academy/GA-PDF-Editor/">site release</a></strong>. The steps below are for people who cloned GitHub and need a working tree.</p>
+<h3>Prerequisites</h3>
+<table>
+<tr>
+<th>Need</th>
+<th>Why</th>
+</tr>
+<tr>
+<td><strong>Windows</strong> + <strong>PowerShell 5.1+</strong></td>
+<td><code>setup.ps1</code> / <code>package.ps1</code> / <code>render-docs.ps1</code></td>
+</tr>
+<tr>
+<td><strong>Network (once)</strong></td>
+<td>Download PDF.js, pdf-lib, html2canvas, Tesseract, qpdf WASM, fonts</td>
+</tr>
+<tr>
+<td>**C compiler (<code>gcc</code>)**</td>
+<td>Build <code>GA-PDF-Editor-SVC.exe</code> from <code>tools/GA-PDF-Launcher/</code> (MinGW-w64 / TDM-GCC / MSYS2, or Embarcadero Dev-C++)</td>
+</tr>
+<tr>
+<td><strong>Modern browser</strong></td>
+<td>Chrome / Edge / Firefox</td>
+</tr>
+</table>
+<p>No Node.js / npm required for day-to-day app work.</p>
+<h3>1. Clone</h3>
+<pre><code>git clone https://github.com/fjlj/GA-PDF-Editor.git
+cd GA-PDF-Editor</code></pre>
+<h3>2. Fetch vendor libraries and fonts</h3>
+<p>From the <strong>repo root</strong> (setup finds <code>app\</code> automatically):</p>
+<pre><code>powershell -ExecutionPolicy Bypass -File .\tools\package\setup.ps1</code></pre>
+<p>If the SVC is not built yet, setup still downloads libs/fonts; it will skip starting the server until the EXE exists.</p>
+<p>That fills:</p>
+<table>
+<tr>
+<th>Path</th>
+<th>Contents</th>
+</tr>
+<tr>
+<td><code>app/lib/pdfjs/</code></td>
+<td>PDF.js + cmaps + standard fonts</td>
+</tr>
+<tr>
+<td><code>app/lib/pdf-lib/</code></td>
+<td>pdf-lib</td>
+</tr>
+<tr>
+<td><code>app/lib/html2canvas/</code></td>
+<td>html2canvas</td>
+</tr>
+<tr>
+<td><code>app/lib/tesseract/</code></td>
+<td>Tesseract.js + English data + <code>file://</code> embeds</td>
+</tr>
+<tr>
+<td><code>app/lib/qpdf/</code></td>
+<td>qpdf WASM (password protect)</td>
+</tr>
+<tr>
+<td><code>app/assets/fonts/</code> + <code>app/assets/css/fonts.css</code></td>
+<td>Web fonts</td>
+</tr>
+</table>
+<p>Pinned URLs / mirrors: <code>tools/package/vendors.manifest.json</code>. More flags: <code>tools/package/SETUP.md</code>.</p>
+<p>Useful switches:</p>
+<pre><code>.\tools\package\setup.ps1 -SkipFonts
+.\tools\package\setup.ps1 -SkipLibs
+.\tools\package\setup.ps1 -AppRoot .\app
+.\tools\package\setup.ps1 -QpdfSource C:\path\to\folder\with\qpdf.js+qpdf.wasm</code></pre>
+<h3>3. Build the local server (<code>GA-PDF-Editor-SVC.exe</code>)</h3>
+<p>The app is static files. The SVC is a small <strong>127.0.0.1</strong> HTTP server (default port <strong>17880</strong>) that serves <code>./app</code> so PWA / workers / WASM behave cleanly. <strong>No admin</strong> required. Sources: <code>tools/GA-PDF-Launcher/</code> (<code>main.c</code> + mongoose).</p>
+<p>Put <code>gcc</code> on your <code>PATH</code> (MinGW-w64, TDM-GCC, or MSYS2 <code>mingw-w64-gcc</code>), then from the <strong>repo root</strong>:</p>
+<pre><code>cd tools\GA-PDF-Launcher
+
+gcc -c main.c -o main.o -Os -mwindows
+gcc -c libs\mongoose.c -o libs\mongoose.o -Os -mwindows
+gcc main.o libs\mongoose.o -o GA-PDF-Editor-SVC.exe -static-libgcc -mwindows -lws2_32 -s
+
+# Install next to app\ (required layout)
+copy /Y GA-PDF-Editor-SVC.exe ..\..\GA-PDF-Editor-SVC.exe
+cd ..\..</code></pre>
+<p>Check:</p>
+<pre><code>Test-Path .\GA-PDF-Editor-SVC.exe   # should be True</code></pre>
+<p><strong>Dev-C++ / Embarcadero:</strong> <code>Makefile.win</code> is the original Dev-C++ makefile (include/lib paths point at a local Dev-C++ install — edit or use the <code>gcc</code> lines above if those paths do not match your machine).</p>
+<p>You need **<code>GA-PDF-Editor-SVC.exe</code> at the repo root** (same folder as <code>app\</code>). That is the binary <code>package.ps1</code> will put in release zips.</p>
+<h3>4. Run the app</h3>
+<pre><code># Prefer: start the SVC you just built
+.\GA-PDF-Editor-SVC.exe</code></pre>
+<p>On bind it writes **<code>Open GA PDF Editor.url</code>** next to the EXE (default <code>http://127.0.0.1:17880</code>). Open that once; install as a PWA if you want.</p>
+<p>Or re-run setup only to start the server (libs already present):</p>
+<pre><code>powershell -ExecutionPolicy Bypass -File .\tools\package\setup.ps1 -SkipLibs -SkipFonts</code></pre>
+<p>Temporary stand-in (no SVC) while debugging UI only:</p>
+<pre><code>python -m http.server 17880 --directory app</code></pre>
+<p><code>file://</code> can work for light tests after setup, but <strong>HTTP via the SVC is the intended path</strong>.</p>
+<p>Port override:</p>
+<pre><code>GA-PDF-Editor-SVC.exe --port 27991
+set GAPDF_SVC_PORT=27991</code></pre>
+<h3>5. Smoke-check</h3>
+<ol>
+<li>Open a multi-page PDF  </li>
+<li>Editor: text + rectangle + circle (<strong>O</strong>); undo/redo  </li>
+<li>Save <strong>Project</strong> (<code>.gapdf</code>) and reopen  </li>
+<li>Save <strong>PDF</strong>  </li>
+<li>Optional: Form workspace field → export fillable PDF; OCR; password protect  </li>
+</ol>
+<h3>6. Build a redistributable zip (maintainers)</h3>
+<p>After steps 2–3 (libs + <strong>your built</strong> SVC at repo root):</p>
+<pre><code>cd tools\package
+.\package.ps1                  # dist\GA-PDF-Editor-*-slim-*.zip  (recipients run Setup.bat)
+.\package.ps1 -IncludeFullLibs # full offline zip (libs already inside)</code></pre>
+<p>Zip expands to a single folder:</p>
+<pre><code>GA-PDF-Editor\
+  GA-PDF-Editor-SVC.exe
+  Setup.bat
+  app\
+  tools\                 setup.ps1, SETUP.md, vendors.manifest.json
+  tools\package\         package.ps1 only
+  tools\render-docs.ps1
+  dev\
+  DOCs\
+  README.md
+  VERSION
+  SETUP-FIRST.txt</code></pre>
+<p>Recipients of a <strong>slim</strong> zip: double-click **<code>Setup.bat</code>** once (network). Details: <code>tools/package/SETUP.md</code> (becomes <code>tools\SETUP.md</code> inside the zip).</p>
+<h3>7. Regenerate documentation HTML</h3>
+<pre><code>powershell -ExecutionPolicy Bypass -File .\tools\render-docs.ps1
+# optional: .\tools\render-docs.ps1 -Clean</code></pre>
+<p>Open <code>DOCs\index.html</code> → <strong>Print / PDF</strong>. Edit Markdown under <code>dev/it-templates/</code> etc., then re-run.</p>
 <hr>
 <h2>Repository layout</h2>
 <table>
@@ -54,65 +192,41 @@
 </tr>
 <tr>
 <td>**<code>app/</code>**</td>
-<td>Web application (<code>index.html</code>, <code>js/</code>, <code>assets/</code>, <code>lib/</code>)</td>
+<td>Web application (<code>index.html</code>, <code>js/</code>, <code>assets/</code>; <code>lib/</code> empty until setup)</td>
 </tr>
 <tr>
 <td>**<code>GA-PDF-Editor-SVC.exe</code>**</td>
-<td>Local static server (<code>http://127.0.0.1:17880</code>, serves <code>./app</code>)</td>
+<td>Local static server (not in git — build or copy from a release)</td>
 </tr>
 <tr>
 <td>**<code>tools/package/</code>**</td>
-<td>Maintainer packager + setup scripts (source)</td>
+<td><code>setup.ps1</code>, <code>package.ps1</code>, <code>vendors.manifest.json</code>, <code>SETUP.md</code></td>
+</tr>
+<tr>
+<td>**<code>tools/render-docs.ps1</code>**</td>
+<td>Render Markdown → <code>DOCs\</code> HTML (print / PDF)</td>
 </tr>
 <tr>
 <td>**<code>tools/GA-PDF-Launcher/</code>**</td>
-<td>SVC.exe C source</td>
+<td>SVC C source (<code>main.c</code>, mongoose)</td>
 </tr>
 <tr>
 <td>**<code>dev/</code>**</td>
-<td>Design notes, changelogs, multi-doc PWA guide (Markdown sources)</td>
+<td>Design notes, changelogs, multi-doc PWA guide (Markdown)</td>
 </tr>
 <tr>
 <td>**<code>dev/it-templates/</code>**</td>
-<td>IT adoption Markdown (edit these) — checklists, runbooks, security brief, change request</td>
+<td>IT adoption Markdown (edit these)</td>
 </tr>
 <tr>
 <td>**<code>DOCs/</code>**</td>
-<td>Print-friendly HTML pack shipped in the zip: case study, <code>it-templates/</code>, guides (<code>tools\render-docs.ps1</code>)</td>
+<td>Print-friendly HTML (case study, <code>it-templates/</code>, guides)</td>
 </tr>
 <tr>
 <td>**<code>dist/</code>**</td>
-<td>Built zip packages (generated)</td>
+<td>Built zips (<strong>gitignored</strong> — publish via the <a href="https://give.academy/GA-PDF-Editor/">download site</a>)</td>
 </tr>
 </table>
-<hr>
-<h2>Run (developer tree)</h2>
-<ol>
-<li>Prefer: double-click **<code>GA-PDF-Editor-SVC.exe</code><strong> (listens on </strong>:17880**, no browser auto-open).  </li>
-<li>Open **<code>Open GA PDF Editor.url</code>** once (created next to the EXE) and install as a PWA if desired.  </li>
-<li>Or open <code>app/index.html</code> via any static HTTP server / <code>file://</code> (OCR + password-protect need embeds on <code>file://</code>).</li>
-</ol>
-<p>Port override: <code>GA-PDF-Editor-SVC.exe --port 27991</code> or env <code>GAPDF_SVC_PORT</code>.</p>
-<hr>
-<h2>Slim package (ship without large vendors)</h2>
-<p>Maintainers (full tree with libs present):</p>
-<pre><code>cd tools\package
-.\package.ps1                  # dist\GA-PDF-Editor-*-slim-*.zip
-.\package.ps1 -IncludeFullLibs # full offline zip</code></pre>
-<p><strong>Zip root layout:</strong></p>
-<pre><code>GA-PDF-Editor-SVC.exe
-Setup.bat       double-click me (slim package)
-app\
-tools\          setup.ps1, SETUP.md, vendors.manifest.json  (recipient path)
-tools\package\  package.ps1 + setup sources (re-pack from this tree)
-tools\render-docs.ps1   regenerate DOCs\ HTML from Markdown
-dev\            notes / changelogs / it-templates (Markdown)
-DOCs\           print HTML pack (case study, it-templates HTML, guides)
-README.md
-VERSION
-SETUP-FIRST.txt</code></pre>
-<p>Recipients: **double-click <code>Setup.bat</code>** at the zip root.</p>
-<p>Setup downloads PDF.js, pdf-lib, html2canvas, tesseract, qpdf, Google Fonts; can enable <strong>start-on-boot</strong> for the SVC (user Startup folder or HKCU Run — <strong>no admin</strong> required). Details: <code>tools/SETUP.md</code> in the zip.</p>
 <hr>
 <h2>Key capabilities</h2>
 <table>
@@ -214,9 +328,10 @@ powershell -ExecutionPolicy Bypass -File .\tools\render-docs.ps1 -Clean</code></
 <p>Do <strong>not</strong> hand-edit files under **<code>DOCs/</code>** if you plan to re-run the renderer — <code>-Clean</code> regenerates that tree from Markdown.</p>
 <h2>Versioning</h2>
 <ul>
-<li>Product / package: **<code>VERSION</code><strong> and this README (semver </strong>1.5.4**).  </li>
+<li>Product / package: **<code>VERSION</code><strong> and this README (semver </strong>1.5.12**).  </li>
 <li>Browser cache-bust: <code>app/config.js</code> → <code>version</code> (may include a short slug after the numbers).  </li>
-<li>Title bar shows the numeric part only (e.g. <code>GA PDF Editor 1.5.4</code>).</li>
+<li>Title bar shows the numeric part only (e.g. <code>GA PDF Editor 1.5.12</code>).</li>
+<li>Stamp helpers: <code>tools\sync-version.ps1</code> (then re-runs <code>tools\render-docs.ps1</code>).</li>
 </ul>
   </article>
   <p class="footer-note">Same visual language as the field journal / case study. Chrome / Edge: <strong>Print — Save as PDF</strong> (enable background graphics to keep the dark theme).</p>

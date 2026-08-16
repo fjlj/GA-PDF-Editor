@@ -62,7 +62,7 @@ APP.DOM.toolModeSelect.addEventListener("change", (e) => {
 
 // === Mouse engine ===
 window.addEventListener('dragstart', e => {
-    if (APP.currentMode === "edit" || APP.currentMode === "select") e.preventDefault();
+    if (APP.currentMode === "edit" || APP.currentMode === "select" || APP.currentMode === "redact") e.preventDefault();
 });
 
 // Delegate from workspace root so every tab's .doc-viewer receives tools/marquee
@@ -124,7 +124,7 @@ function onViewerMouseDown(e) {
     // In form mode, only select tool marquee (for form fields). Edit/snip are editor-only.
     const marqueeAllowed =
         APP.currentMode === "select" ||
-        (APP.workspaceMode !== "form" && (APP.currentMode === "edit" || APP.currentMode === "snip"));
+        (APP.workspaceMode !== "form" && (APP.currentMode === "edit" || APP.currentMode === "snip" || APP.currentMode === "redact"));
     if (marqueeAllowed && targetContainer && !isClickingUI && !isClickingOverlay) {
         
         if (APP.currentMode === "select" && isClickingText && APP.workspaceMode !== "form") return; 
@@ -144,7 +144,10 @@ function onViewerMouseDown(e) {
         if (APP.currentMode === "edit") {
             APP.marqueeBox.style.border = "1px dashed #ff5722";
             APP.marqueeBox.style.backgroundColor = "rgba(255, 87, 34, 0.1)";
-        } 
+        } else if (APP.currentMode === "redact") {
+            APP.marqueeBox.style.border = "1px dashed #111";
+            APP.marqueeBox.style.backgroundColor = "rgba(0, 0, 0, 0.22)";
+        }
         // Snip marquee styling
         else if (APP.currentMode === "snip") {
             APP.marqueeBox.style.border = "2px dashed #0af";
@@ -391,6 +394,31 @@ window.addEventListener("mouseup", e => {
 				const coords = window.getRelativeCoords(e, targetContainer);
 				window.openEditModal(targetContainer, "", { x: coords.x, y: coords.y, width: 40, height: 24 }, { font: "Roboto", size: 12, color: "#000000", weight: "400", lineHeight: "1.3" });
 			}
+        }
+        else if (APP.currentMode === "redact") {
+            const spans = targetContainer.querySelectorAll(".textLayer span");
+            let selectedSpans = Array.from(spans).filter((span) =>
+                window.checkIntersection(marqueeRect, span.getBoundingClientRect())
+            );
+            const mw = parseFloat(APP.marqueeBox.style.width) || 0;
+            const mh = parseFloat(APP.marqueeBox.style.height) || 0;
+            const mx = parseFloat(APP.marqueeBox.style.left) || 0;
+            const my = parseFloat(APP.marqueeBox.style.top) || 0;
+            APP.marqueeBox.remove();
+            APP.marqueeBox = null;
+
+            if (selectedSpans.length === 0 && mw < 8 && mh < 8) {
+                const hit = document.elementFromPoint(e.clientX, e.clientY);
+                const span = hit && hit.closest ? hit.closest(".textLayer span") : null;
+                if (span && targetContainer.contains(span)) selectedSpans = [span];
+            }
+
+            if (selectedSpans.length > 0) {
+                window.getSelection().removeAllRanges();
+                window.processSpansForRedact(selectedSpans, targetContainer);
+            } else if (mw >= 6 && mh >= 6) {
+                window.processSpansForRedact([], targetContainer, { x: mx, y: my, w: mw, h: mh });
+            }
         }
         // SELECT MODE LOGIC (STENCIL & GROUPING)
         else if (APP.currentMode === "select") {

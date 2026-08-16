@@ -44,8 +44,9 @@ window.makeDraggable = function(el, resizeHandle = null, dragHandle = null) {
         const isSmartText = APP.currentMode === "text" && el.classList.contains("textOverlay");
         const isSmartShape = (APP.currentMode === "rect" || APP.currentMode === "circle" || APP.currentMode === "line" || APP.currentMode === "table") && el.classList.contains("shapeOverlay");
         const isSmartForm = window.isFormFieldMode && window.isFormFieldMode(APP.currentMode) && isFormEl;
+        const isSmartRedact = APP.currentMode === "redact" && el.dataset && el.dataset.redact === "1";
         
-        if (!isClickingHandle && APP.currentMode !== "select" && APP.currentMode !== "edit" && !isSmartText && !isSmartShape && !isSmartForm) return;
+        if (!isClickingHandle && APP.currentMode !== "select" && APP.currentMode !== "edit" && !isSmartText && !isSmartShape && !isSmartForm && !isSmartRedact) return;
 
         const isGroupDrag = APP.multiSelectedItems.has(el) || el.classList.contains("stencil-box");
         

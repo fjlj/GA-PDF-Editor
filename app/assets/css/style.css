@@ -1625,6 +1625,22 @@ kbd,
 }
 .help-footer-sep { color: #cbd5e1; user-select: none; }
 .help-footer .help-kbd { font-size: 11px; padding: 1px 6px; }
+.help-howto-link {
+    display: inline-flex;
+    align-items: center;
+    font-weight: 700;
+    font-size: 12.5px;
+    color: #0b3d6e;
+    text-decoration: none;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: #e8f1fa;
+    border: 1px solid #cfe0f2;
+}
+.help-howto-link:hover {
+    background: #d5e6f6;
+    color: #06243f;
+}
 
 @media (max-width: 720px) {
     .help-grid { grid-template-columns: 1fr; }

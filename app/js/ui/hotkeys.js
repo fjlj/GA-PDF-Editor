@@ -49,7 +49,8 @@ window.HELP_SECTIONS = [
             { action: "Text box", keys: "T" },
             { action: "Rectangle", keys: "R" },
             { action: "Circle / Ellipse", keys: "O" },
-            { action: "Line / Redact", keys: "L" },
+            { action: "Line", keys: "L" },
+            { action: "Redact (select text)", keys: "D" },
             { action: "Snip & Move", keys: "S" },
             { action: "Table / Grid", keys: "G" },
             { action: "Insert image", keys: "I" },
@@ -98,6 +99,7 @@ window.HELP_SECTIONS = [
         rows: [
             { action: "Marquee select", keys: "Drag in Pointer mode" },
             { action: "Text vacuum (stamp)", keys: "Drag in Edit mode" },
+            { action: "Redact selected text", keys: "Drag or click in Redact" },
             { action: "Cut canvas snippet", keys: "Drag in Snip mode" },
             { action: "Copy canvas snippet", keys: "Alt + Drag in Snip" },
             { action: "Toggle pixelated render", keys: "Toolbar → Smoothing" }
@@ -201,3 +203,8 @@ document.getElementById("helpBtn").addEventListener("click", () => {
 document.getElementById("closeHelpBtn").addEventListener("click", () => {
     APP.DOM.helpModal.style.display = "none";
 });
+
+const helpHowToLink = document.getElementById("helpHowToLink");
+if (helpHowToLink) {
+    helpHowToLink.setAttribute("href", "howto.html");
+}

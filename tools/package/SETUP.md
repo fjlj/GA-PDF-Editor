@@ -35,7 +35,7 @@ This is **not** something we invent. It is the public package
 [`@neslinesli93/qpdf-wasm`](https://www.npmjs.com/package/@neslinesli93/qpdf-wasm)
 (qpdf CLI compiled with Emscripten). The app already used that build; the only
 local tweak is exposing `window.QpdfModule` for classic `<script>` tags
-(comment in-tree still said “CCS PDF Editor”).
+(the vendored comment used to name a different product).
 
 `setup.ps1` downloads it automatically and regenerates `qpdf.wasm.embed.js`
 for `file://` offline use. Optional override:

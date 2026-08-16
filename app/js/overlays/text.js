@@ -108,6 +108,83 @@ window.processSpansForStamp = function(selectedSpans, container) {
     }, baseStyles);
 };
 
+function clusterSpansByLine(spans) {
+    const sorted = Array.from(spans).sort((a, b) => {
+        const aRect = a.getBoundingClientRect();
+        const bRect = b.getBoundingClientRect();
+        if (Math.abs(aRect.top - bRect.top) < 8) return aRect.left - bRect.left;
+        return aRect.top - bRect.top;
+    });
+    const lines = [];
+    let current = [];
+    let lastTop = null;
+    sorted.forEach((span) => {
+        const top = span.getBoundingClientRect().top;
+        if (lastTop !== null && Math.abs(top - lastTop) > 8) {
+            if (current.length) lines.push(current);
+            current = [];
+        }
+        current.push(span);
+        lastTop = top;
+    });
+    if (current.length) lines.push(current);
+    return lines;
+}
+
+function boundsFromClientRects(spans, container) {
+    const containerRect = container.getBoundingClientRect();
+    const z = window.currentZoom || 1;
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    spans.forEach((span) => {
+        const rect = span.getBoundingClientRect();
+        const x = (rect.left - containerRect.left) / z;
+        const y = (rect.top - containerRect.top) / z;
+        const w = rect.width / z;
+        const h = rect.height / z;
+        minX = Math.min(minX, x);
+        minY = Math.min(minY, y);
+        maxX = Math.max(maxX, x + w);
+        maxY = Math.max(maxY, y + h);
+    });
+    const pad = 1.5;
+    return {
+        x: minX - pad,
+        y: minY - pad,
+        w: (maxX - minX) + pad * 2,
+        h: (maxY - minY) + pad * 2
+    };
+}
+
+/**
+ * Cover selected PDF text spans (or a freehand box) with filled rects.
+ * Visual cover only — same as a black rectangle on export.
+ */
+window.processSpansForRedact = function (selectedSpans, container, fallbackBox) {
+    const boxes = [];
+    if (selectedSpans && selectedSpans.length) {
+        clusterSpansByLine(selectedSpans).forEach((line) => {
+            const b = boundsFromClientRects(line, container);
+            if (b.w >= 1 && b.h >= 1) boxes.push(b);
+        });
+    } else if (fallbackBox && fallbackBox.w >= 4 && fallbackBox.h >= 4) {
+        boxes.push(fallbackBox);
+    }
+    if (!boxes.length || typeof window.createRedactBox !== "function") return [];
+
+    if (typeof window.clearActiveOverlay === "function") window.clearActiveOverlay(true);
+    const created = boxes.map((b) => window.createRedactBox(container, b.x, b.y, b.w, b.h));
+    if (window.GaProcessor) {
+        const steps = created.map((el) => window.GaProcessor.build.createNode(el, "Redact"));
+        window.GaProcessor.commit(
+            steps.length === 1 ? steps[0] : window.GaProcessor.build.compound(steps, "Redact")
+        );
+    }
+    return created;
+};
+
 window.openEditModal = function(container, textHTML, bounds, styles) {
     window.pendingEditTarget = { container, text: textHTML, ...bounds };
     

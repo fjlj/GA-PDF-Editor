@@ -10,7 +10,7 @@
     /** @type {Readonly<Record<string, unknown>>} */
     const GA_CONFIG = Object.freeze({
         /** Bump this when shipping script/CSS changes so clients re-fetch. */
-        version: "1.5.11-tab-close-focus",
+        version: "1.5.12-redact-save-howto",
 
         // === Feature flags ===
         /** Multi-document tab bar (VS Code / Acrobat style). Off = classic single canvas. */

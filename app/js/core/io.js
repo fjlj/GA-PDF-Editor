@@ -242,6 +242,119 @@ window.writeSaveDestination = async function(dest, blob) {
     return false;
 };
 
+function pdfMagicOk(buf) {
+    if (!buf || buf.byteLength < 8) return false;
+    const u8 = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+    return u8[0] === 0x25 && u8[1] === 0x50 && u8[2] === 0x44 && u8[3] === 0x46; // %PDF
+}
+
+function findGaSaveMarker(buf) {
+    const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+    const markerBytes = new TextEncoder().encode("\n---GA-SAVE-STATE---");
+    for (let i = bytes.length - markerBytes.length; i >= 0; i--) {
+        let match = true;
+        for (let j = 0; j < markerBytes.length; j++) {
+            if (bytes[i + j] !== markerBytes[j]) { match = false; break; }
+        }
+        if (match) return i;
+    }
+    return -1;
+}
+
+/**
+ * Confirm bytes look like the .gapdf we just wrote (before wiping the tab).
+ */
+window.peekSavedProjectBytes = async function (arrayBuffer) {
+    if (!pdfMagicOk(arrayBuffer)) {
+        return { ok: false, reason: "not a PDF" };
+    }
+    if (findGaSaveMarker(arrayBuffer) < 0) {
+        return { ok: false, reason: "missing project trailer" };
+    }
+    return { ok: true };
+};
+
+/**
+ * After Save Project: load the written file and replace the active tab with it.
+ *
+ *   handle   — Chromium / installed PWA File System Access (read back from disk)
+ *   download — Firefox / no picker: reload the blob we handed to <a download>
+ *
+ * Never wipes the working tab unless the peek succeeds.
+ */
+window.rebindTabToSavedProject = async function (dest, writtenBlob, fallbackName) {
+    if (!dest) return { ok: false, skipped: true };
+
+    let file = null;
+    let handle = null;
+
+    if (dest.kind === "handle" && dest.fileHandle && typeof dest.fileHandle.getFile === "function") {
+        handle = dest.fileHandle;
+        try {
+            file = await handle.getFile();
+            if (file && file.size < 64) {
+                await new Promise((r) => setTimeout(r, 80));
+                file = await handle.getFile();
+            }
+        } catch (e) {
+            console.warn("[save-project] handle.getFile failed", e);
+            return { ok: false, reason: "could not read saved file" };
+        }
+    } else if (dest.kind === "download" && writtenBlob) {
+        const name = dest.fileName || fallbackName || "project.gapdf";
+        file = new File([writtenBlob], name, { type: "application/octet-stream" });
+    } else {
+        return { ok: false, skipped: true };
+    }
+
+    if (!file || file.size < 64) {
+        return { ok: false, reason: "saved file is empty" };
+    }
+
+    let buf;
+    try {
+        buf = await file.arrayBuffer();
+    } catch (e) {
+        return { ok: false, reason: "could not read saved bytes" };
+    }
+
+    const peek = await window.peekSavedProjectBytes(buf);
+    if (!peek.ok) return peek;
+
+    const name = file.name || fallbackName || "project.gapdf";
+    const reloadFile = new File([buf], name, { type: file.type || "application/octet-stream" });
+
+    try {
+        if (window.GaWorkspace && typeof window.GaWorkspace.openFilesAsTabs === "function") {
+            await window.GaWorkspace.openFilesAsTabs(
+                [{ file: reloadFile, handle: handle }],
+                { replaceActive: true }
+            );
+        } else if (typeof window.renderPDF === "function") {
+            await window.renderPDF(buf, false);
+            if (window.GaWorkspace && typeof window.GaWorkspace.setActiveTitle === "function") {
+                window.GaWorkspace.setActiveTitle(name, handle);
+            } else {
+                window.currentPdfName = name;
+            }
+        } else {
+            return { ok: false, reason: "open path not ready" };
+        }
+    } catch (e) {
+        console.error("[save-project] reopen failed", e);
+        return { ok: false, reason: (e && e.message) || "reopen failed" };
+    }
+
+    if (window.historyEngine) {
+        window.historyEngine.savePoint = window.historyEngine.undoStack.length;
+    }
+    try { window.currentPdfName = name; } catch (_) { /* ignore */ }
+    if (window.GaWorkspace && typeof window.GaWorkspace.persistSession === "function") {
+        window.GaWorkspace.persistSession().catch(() => {});
+    }
+    return { ok: true, name: name };
+};
+
 // ==========================================
 // io.js: JSON SERIALIZATION & DESERIALIZATION
 // ==========================================
@@ -504,6 +617,26 @@ window.exportProject = async function() {
         await window.writeSaveDestination(dest, finalBlob);
 
         window.historyEngine.savePoint = window.historyEngine.undoStack.length;
+        try {
+            window.currentPdfName = (dest.kind === "download" && dest.fileName)
+                ? dest.fileName
+                : defaultFileName;
+        } catch (_) { /* ignore */ }
+
+        window.showLoading("Opening saved project…");
+        await yieldToMain();
+        const rebound = await window.rebindTabToSavedProject(dest, finalBlob, defaultFileName);
+        if (!rebound.ok && !rebound.skipped) {
+            window.hideLoading();
+            await window.customAlert(
+                "The project file was written, but it could not be re-opened to confirm the save"
+                    + (rebound.reason ? " (" + rebound.reason + ")" : "")
+                    + ".\n\nThis tab is still your working copy. "
+                    + "Use File → Open on the new .gapdf if it shows up on disk.",
+                "⚠ Save not confirmed"
+            );
+            return;
+        }
     } catch (err) {
         console.error("exportProject failed:", err);
         window.hideLoading();

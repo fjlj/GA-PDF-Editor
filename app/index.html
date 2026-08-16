@@ -188,7 +188,8 @@
 			<option value="table" data-workspace="editor">Table / Grid</option>
 			<option value="rect" data-workspace="editor">Rectangle</option>
 			<option value="circle" data-workspace="editor" title="Draw a circle or ellipse (border-radius 50%); Shift+resize to lock aspect for a perfect circle">Circle / Ellipse</option>
-			<option value="line" data-workspace="editor" title="Draw a line; drag the corner handle to thicken for quick redaction bars">Line / Redact</option>
+			<option value="line" data-workspace="editor" title="Draw a line; drag the corner handle to thicken">Line</option>
+			<option value="redact" data-workspace="editor" title="Click or drag over text to cover it (visual redaction, not certified)">Redact</option>
         </optgroup>
         <optgroup label="Fillable forms" data-workspace="form">
             <option value="form_text" data-workspace="form">📝 Form: Text field</option>
@@ -223,7 +224,7 @@
     <span id="zoomLabel" title="Current zoom">100%</span>
     <button type="button" id="zoomInBtn" class="header-icon-btn zoom-btn" title="Zoom In" aria-label="Zoom in">&plus;</button>
     <div class="header-divider header-divider-end"></div>
-    <button type="button" id="helpBtn" class="header-icon-btn help-btn" title="Keyboard Shortcuts" aria-label="Help">?</button>
+    <button type="button" id="helpBtn" class="header-icon-btn help-btn" title="Help — shortcuts and how-to" aria-label="Help">?</button>
 </div>
 
 <div id="sigModal" class="modal" style="display: none;">
@@ -290,8 +291,10 @@
         </div>
         <div id="hotkeysContainer"></div>
         <div class="help-footer">
+            <a id="helpHowToLink" class="help-howto-link" href="howto.html" target="_blank" rel="noopener">How to use this editor</a>
+            <span class="help-footer-sep">&middot;</span>
             <span>Tools also live in the top toolbar.</span>
-            <span class="help-footer-sep">·</span>
+            <span class="help-footer-sep">&middot;</span>
             <span>Press <kbd class="help-kbd">Esc</kbd> for Pointer / to close modals.</span>
         </div>
     </div>

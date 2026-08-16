@@ -1,3 +1,54 @@
+/**
+ * Visual cover bar (not certified redaction). Same overlay type as a filled rect
+ * so save / export / print / undo all work unchanged.
+ */
+window.createRedactBox = function (container, x, y, w, h, opts) {
+    const options = opts || {};
+    const color = options.color || "#000000";
+    const overlay = document.createElement("div");
+    overlay.className = "shapeOverlay shape-rect";
+    overlay.dataset.redact = "1";
+    overlay.style.left = x + "px";
+    overlay.style.top = y + "px";
+    overlay.style.width = Math.max(2, w) + "px";
+    overlay.style.height = Math.max(2, h) + "px";
+    overlay.style.backgroundColor = color;
+    overlay.style.border = "none";
+    overlay.style.boxSizing = "border-box";
+    overlay.style.position = "absolute";
+    overlay.title = "Visual cover only — not certified redaction";
+
+    window.buildShapeControls(overlay, "rect");
+    const controls = overlay.querySelector(".textControls");
+    if (controls) {
+        const colors = controls.querySelectorAll('input[type="color"]');
+        const fillColor = colors.length > 1 ? colors[1] : colors[0];
+        const noFill = controls.querySelector('label input[type="checkbox"]');
+        const strokeW = controls.querySelector('input[type="number"]');
+        if (fillColor) fillColor.value = color;
+        if (noFill) noFill.checked = false;
+        if (strokeW) strokeW.value = "0";
+    }
+    overlay.style.border = "none";
+    overlay.style.backgroundColor = color;
+
+    const dragHandle = document.createElement("div");
+    dragHandle.className = "textDragHandle";
+    dragHandle.innerHTML = "⠿";
+    const rotateHandle = document.createElement("div");
+    rotateHandle.className = "rotateHandle";
+    rotateHandle.innerHTML = "&#8635;";
+    rotateHandle.style.cursor = "grab";
+    const resizeHandle = document.createElement("div");
+    resizeHandle.className = "resizeHandle";
+    const deleteHandle = window.createDeleteHandle(overlay);
+
+    overlay.append(dragHandle, rotateHandle, resizeHandle, deleteHandle);
+    container.appendChild(overlay);
+    if (window.makeDraggable) window.makeDraggable(overlay, resizeHandle, dragHandle);
+    return overlay;
+};
+
 window.createDeleteHandle = function(overlayEl) {
     const deleteHandle = document.createElement("div");
     deleteHandle.className = "deleteHandle"; deleteHandle.innerHTML = "&times;"; deleteHandle.title = "Delete";

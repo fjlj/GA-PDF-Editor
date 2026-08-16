@@ -115,6 +115,7 @@ window.addEventListener("keydown", e => {
             if (key === "r") newMode = "rect";
             if (key === "o") newMode = "circle";
             if (key === "l") newMode = "line";
+            if (key === "d") newMode = "redact";
             if (key === "s") newMode = "snip";
             if (key === "g") newMode = "table";
             if (key === "i") { e.preventDefault(); document.getElementById("imageInput").click(); return; }

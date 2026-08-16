@@ -1,15 +1,26 @@
-# Changelog — tabs, restore, load busy (1.5.5 → 1.5.11)
+# Changelog — tabs, restore, load busy (1.5.5 → 1.5.12)
 
-**Product:** `1.5.11`  
-**Cache-bust:** `app/config.js` → `1.5.11-tab-close-focus`  
-**Date:** 2026-08-07  
+**Product:** `1.5.12`  
+**Cache-bust:** `app/config.js` → `1.5.12-redact-save-howto`  
+**Date:** 2026-08-16  
 
-A pile of "why is my tab blank / why did I save half a PDF" fixes. Packaging/SVC untouched.
+A pile of "why is my tab blank / why did I save half a PDF" fixes, plus a real redact tool and a save that comes back as the file. Packaging/SVC untouched.
+
+---
+
+## 1.5.12 — Redact, save bounce-back, how-to
+
+- **Redact tool (D):** click or drag over PDF text (or a blank/scan region) and drop black cover bars. Per-line if you lasso a paragraph. Not certified redaction — visual cover until Save PDF.
+- Bars stay quiet on create (no toolbar in your face). Click one later while still on Redact to move/recolor.
+- **Save Project:** after write, reopen the `.gapdf` into the same tab (Chromium/PWA handle; Firefox uses the blob we just built). If reopen fails, the working tab stays put.
+- How-to: `dev/HOW-TO.md` + in-app `app/howto.html` (linked from **?**). `tools/sync-version.ps1` stamps VERSION → config/README and re-renders `DOCs/`.
+- Cache-bust: `1.5.12-redact-save-howto`.
 
 ---
 
 ## TL;DR (if you're skimming)
 
+- Click-to-redact (D), save-project reopens the file you just wrote, in-app how-to.
 - Multi-file combine: dim + block save until done (no half-sandwich exports).
 - Big single PDF: pages stream in, soft toast, save/print wait — no disco dim.
 - Session restore: freeze-before-open, soft toast, no blank ghost tabs.
