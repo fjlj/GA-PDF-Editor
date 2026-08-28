@@ -1,5 +1,8 @@
 # Built release zips — download packages from https://give.academy/GA-PDF-Editor/
 dist/
+
+# In-app mirror of DOCs\ (written by tools\render-docs.ps1 for the SVC / PWA)
+app/docs/
 *.zip
 
 # ---------------------------------------------------------------------------

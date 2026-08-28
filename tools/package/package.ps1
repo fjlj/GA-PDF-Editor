@@ -28,25 +28,57 @@
   Copy real lib/qpdf into a slim package.
 
 .PARAMETER IncludeFullLibs
-  Ship a full offline package (no vendor stubs).
+  Ship a full offline package (no vendor stubs). When omitted, a slim zip is
+  built first, then this script re-runs once with -IncludeFullLibs -SkipPrep
+  unless -Slim is also passed.
+
+.PARAMETER Slim
+  Build only the slim zip (skip the automatic full-libs follow-up).
+
+.PARAMETER SkipPrep
+  Skip VERSION stamp + docs render (used by the automatic full-libs follow-up).
 
 .EXAMPLE
   .\package.ps1
+  .\package.ps1 -Slim
   .\package.ps1 -IncludeFullLibs
 #>
 [CmdletBinding()]
 param(
     [string]$OutDir = "",
     [switch]$IncludeQpdf,
-    [switch]$IncludeFullLibs
+    [switch]$IncludeFullLibs,
+    [switch]$Slim,
+    [switch]$SkipPrep
 )
 
 $ErrorActionPreference = "Stop"
+if ($Slim -and $IncludeFullLibs) {
+    throw "Use -Slim or -IncludeFullLibs, not both."
+}
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RepoRoot = (Resolve-Path (Join-Path $ScriptDir "..\..")).Path
 $AppSrc = Join-Path $RepoRoot "app"
 if (-not (Test-Path (Join-Path $AppSrc "index.html"))) {
     throw "Cannot find app/ under $RepoRoot"
+}
+
+if (-not $SkipPrep) {
+    # Stamp VERSION first, then regenerate HTML (including app\howto.html) before we copy.
+    $syncPs1 = Join-Path $RepoRoot "tools\sync-version.ps1"
+    $renderPs1 = Join-Path $RepoRoot "tools\render-docs.ps1"
+    if (-not (Test-Path -LiteralPath $syncPs1)) { throw "Missing tools\sync-version.ps1" }
+    if (-not (Test-Path -LiteralPath $renderPs1)) { throw "Missing tools\render-docs.ps1" }
+
+    Write-Host "Stamping version from VERSION..." -ForegroundColor Cyan
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $syncPs1 -SkipRender
+    if ($LASTEXITCODE -ne 0) { throw "tools\sync-version.ps1 failed ($LASTEXITCODE)" }
+
+    Write-Host "Rendering docs (DOCs\ + app\docs\ slice)..." -ForegroundColor Cyan
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $renderPs1
+    if ($LASTEXITCODE -ne 0) { throw "tools\render-docs.ps1 failed ($LASTEXITCODE)" }
+} else {
+    Write-Host "SkipPrep: leaving VERSION / DOCs as-is." -ForegroundColor DarkGray
 }
 
 function Ensure-Dir([string]$Path) {
@@ -323,4 +355,16 @@ Write-Host ("Created: {0} ({1} MB)" -f $zipPath, $sizeMb) -ForegroundColor Green
 Write-Host "Unzip creates: $rootFolderName\  (app, tools, DOCs, Setup.bat, ...)" -ForegroundColor DarkGray
 if (-not $IncludeFullLibs) {
     Write-Host "Recipients must run Setup.bat once (network required)." -ForegroundColor Yellow
+}
+if (-not $IncludeFullLibs -and -not $Slim) {
+    Write-Host ""
+    Write-Host "Building full-libs package (no re-stamp / re-render)..." -ForegroundColor Cyan
+    $follow = @(
+        "-NoProfile", "-ExecutionPolicy", "Bypass",
+        "-File", $MyInvocation.MyCommand.Path,
+        "-IncludeFullLibs", "-SkipPrep"
+    )
+    if ($OutDir) { $follow += @("-OutDir", $OutDir) }
+    & powershell @follow
+    if ($LASTEXITCODE -ne 0) { throw "full-libs package failed ($LASTEXITCODE)" }
 }

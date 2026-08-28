@@ -6,6 +6,8 @@
 .DESCRIPTION
   No npm. Pure PowerShell. Discovers *.md under the package root (skips dist,
   node_modules, backups) and writes mirrored *.html under DOCs/, plus index.html.
+  Also copies an in-app slice to app/docs/ (how-to, PWA guide, README, CHANGELOG*.html)
+  so the SVC / PWA can follow those links. Repo-root DOCs\ stays the full print pack.
 
   Open DOCs/index.html in a browser, then Print → Save as PDF if needed.
 
@@ -778,6 +780,136 @@ $indexPage = Wrap-Page -Title "Documentation index" -Body $indexBody -SourceRel 
     -Eyebrow "Docs index"
 
 Write-TextFileUtf8Bom (Join-Path $outRoot "index.html") $indexPage
+
+# SVC / PWA only serve ./app. Copy the pages the how-to actually links, plus every changelog.
+$appDocs = Join-Path $Root "app\docs"
+if (Test-Path -LiteralPath $appDocs) {
+    Remove-Item -LiteralPath $appDocs -Recurse -Force
+}
+New-Item -ItemType Directory -Force -Path $appDocs | Out-Null
+
+function Copy-AppDocsSlice([string]$RelFromDocs) {
+    $src = Join-Path $outRoot $RelFromDocs
+    if (-not (Test-Path -LiteralPath $src)) { return $false }
+    $dest = Join-Path $appDocs $RelFromDocs
+    $dir = Split-Path $dest -Parent
+    if (-not (Test-Path -LiteralPath $dir)) {
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    }
+    Copy-Item -LiteralPath $src -Destination $dest -Force
+    return $true
+}
+
+$sliceRels = New-Object System.Collections.Generic.List[string]
+foreach ($rel in @("assets/docs.css", "README.html", "dev/HOW-TO.html", "dev/GUIDE-multi-doc-pwa.html")) {
+    if (Copy-AppDocsSlice $rel) {
+        [void]$sliceRels.Add($rel)
+        Write-Host "  app/docs/$rel"
+    }
+}
+Get-ChildItem -LiteralPath (Join-Path $outRoot "dev") -File -Filter "CHANGELOG*.html" -ErrorAction SilentlyContinue |
+    ForEach-Object {
+        $rel = "dev/" + $_.Name
+        if (Copy-AppDocsSlice $rel) {
+            [void]$sliceRels.Add($rel)
+            Write-Host "  app/docs/$rel"
+        }
+    }
+
+# Drop Case study nav on the slice (that page + images stay in DOCs\ only).
+$caseRx = [regex]'<a href="[^"]*CASE-STUDY\.html">Case study</a>\s*'
+Get-ChildItem -LiteralPath $appDocs -Recurse -File -Filter "*.html" | ForEach-Object {
+    $html = Read-TextFileUtf8 $_.FullName
+    $next = $caseRx.Replace($html, "")
+    if ($next -ne $html) { Write-TextFileUtf8Bom $_.FullName $next }
+}
+
+$sliceCards = New-Object System.Collections.Generic.List[string]
+$sliceCards.Add("<div class=`"cards`">")
+foreach ($rel in ($sliceRels | Where-Object { $_ -like "*.html" } | Sort-Object)) {
+    $title = [IO.Path]::GetFileNameWithoutExtension($rel)
+    $sliceCards.Add(@"
+<a class="card-link" href="$rel">
+  <h3>$([System.Net.WebUtility]::HtmlEncode($title))</h3>
+  <p>In-app docs slice $($script:MidDot) full print pack is DOCs\ at the package root.</p>
+</a>
+"@)
+}
+$sliceCards.Add("</div>")
+$sliceIndex = Wrap-Page -Title "In-app docs" -Body ($sliceCards -join "`n") -SourceRel "" `
+    -IndexHref "index.html" -CssHref "assets/docs.css" -CaseStudyHref "" `
+    -Eyebrow "In-app docs"
+Write-TextFileUtf8Bom (Join-Path $appDocs "index.html") $sliceIndex
+Write-Host "  app/docs/index.html (slice)"
+
+# PWA standalone has no browser back/forward — add them on the in-app slice only.
+$histBack = [string][char]0x2190
+$histFwd = [string][char]0x2192
+$histCss = @"
+.docs-hist-group{display:inline-flex;gap:.3rem;align-items:center;margin-right:.4rem}
+.docs-hist{border:1px solid var(--border);background:var(--bg-elev);color:var(--text);border-radius:8px;min-width:2rem;padding:.3rem .55rem;font:inherit;font-weight:700;cursor:pointer;line-height:1}
+.docs-hist:hover:not(:disabled){border-color:rgba(0,170,255,.45);color:var(--accent);background:var(--accent-dim)}
+.docs-hist:disabled{opacity:.35;cursor:default}
+@media print{.docs-hist-group{display:none!important}}
+"@
+$histJs = @'
+(function(){
+  var back=document.querySelector("[data-docs-hist=back]");
+  var fwd=document.querySelector("[data-docs-hist=fwd]");
+  if(!back||!fwd)return;
+  var KEY="ga-docs-can-forward";
+  function sync(){
+    back.disabled=!(window.history&&window.history.length>1);
+    try{fwd.disabled=sessionStorage.getItem(KEY)!=="1";}catch(e){fwd.disabled=true;}
+  }
+  back.addEventListener("click",function(){
+    try{sessionStorage.setItem(KEY,"1");}catch(e){}
+    history.back();
+  });
+  fwd.addEventListener("click",function(){history.forward();});
+  document.addEventListener("click",function(e){
+    var a=e.target.closest&&e.target.closest("a[href]");
+    if(!a)return;
+    var href=a.getAttribute("href")||"";
+    if(!href||href.charAt(0)==="#"||href.indexOf("javascript:")===0)return;
+    try{sessionStorage.removeItem(KEY);}catch(err){}
+  },true);
+  window.addEventListener("pageshow",sync);
+  sync();
+})();
+'@
+$histBtns = @"
+      <span class="docs-hist-group" role="group" aria-label="Page history">
+        <button type="button" class="docs-hist" data-docs-hist="back" title="Back" aria-label="Back">$histBack</button>
+        <button type="button" class="docs-hist" data-docs-hist="fwd" title="Forward" aria-label="Forward">$histFwd</button>
+      </span>
+"@
+Get-ChildItem -LiteralPath $appDocs -Recurse -File -Filter "*.html" | ForEach-Object {
+    $html = Read-TextFileUtf8 $_.FullName
+    if ($html -match 'data-docs-hist=') { return }
+    $html = $html -replace '</head>', "<style>`n$histCss`n</style>`n</head>"
+    $html = $html -replace '<nav class="no-print">', "<nav class=`"no-print`">`n$histBtns"
+    $html = $html -replace '</body>', "<script>`n$histJs`n</script>`n</body>"
+    Write-TextFileUtf8Bom $_.FullName $html
+}
+Write-Host "  app/docs: Back / Forward (PWA)"
+
+$appHowTo = Join-Path $Root "app\howto.html"
+Write-TextFileUtf8Bom $appHowTo @"
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="refresh" content="0; url=docs/dev/HOW-TO.html">
+<title>How to $($script:EmDash) GA PDF Editor</title>
+<link rel="canonical" href="docs/dev/HOW-TO.html">
+</head>
+<body>
+<p><a href="docs/dev/HOW-TO.html">How to use GA PDF Editor</a></p>
+</body>
+</html>
+"@
+Write-Host "  app/howto.html -> docs/dev/HOW-TO.html"
 
 $readmeTxt = @"
 GA PDF Editor - DOCs (generated HTML)

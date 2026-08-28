@@ -1,6 +1,6 @@
 # How to use GA PDF Editor
 
-Everyday stuff. Click **?** in the header for shortcuts. This page also lives at `app/howto.html` so the local server / PWA can open it.
+Everyday stuff. Click **?** in the header for shortcuts. The SVC / PWA serve `app\`, so a small rendered slice lives at `app/docs/` (this page: `app/docs/dev/HOW-TO.html`).
 
 ---
 

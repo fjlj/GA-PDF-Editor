@@ -206,5 +206,5 @@ document.getElementById("closeHelpBtn").addEventListener("click", () => {
 
 const helpHowToLink = document.getElementById("helpHowToLink");
 if (helpHowToLink) {
-    helpHowToLink.setAttribute("href", "howto.html");
+    helpHowToLink.setAttribute("href", "docs/dev/HOW-TO.html");
 }
