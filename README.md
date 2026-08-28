@@ -2,9 +2,9 @@
 
 | Field | Value |
 |-------|--------|
-| **Version** | **1.5.12** |
+| **Version** | **1.5.13** |
 | **Owner** | Give Academy LLC / GA Information Technology |
-| **Last updated** | 2026-08-16 |
+| **Last updated** | 2026-08-28 |
 | **Downloads / releases** | **[give.academy/GA-PDF-Editor](https://give.academy/GA-PDF-Editor/)** |
 
 Internal **offline-first** PDF viewer and editor. Open PDFs or **`.gapdf`** projects, annotate, fill and design fillable AcroForm fields, run **local OCR**, and save either an editable project or a final PDF (annotations flattened; form fields remain fillable; optional password on export). Document bytes stay on the device — the app does **not** upload content to a server.
@@ -255,7 +255,7 @@ Do **not** hand-edit files under **`DOCs/`** if you plan to re-run the renderer 
 
 ## Versioning
 
-- Product / package: **`VERSION`** and this README (semver **1.5.12**).  
+- Product / package: **`VERSION`** and this README (semver **1.5.13**).  
 - Browser cache-bust: `app/config.js` → `version` (may include a short slug after the numbers).  
-- Title bar shows the numeric part only (e.g. `GA PDF Editor 1.5.12`).
+- Title bar shows the numeric part only (e.g. `GA PDF Editor 1.5.13`).
 - Stamp helpers: `tools\sync-version.ps1` (then re-runs `tools\render-docs.ps1`).

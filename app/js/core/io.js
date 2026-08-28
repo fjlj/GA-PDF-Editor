@@ -539,6 +539,12 @@ window.exportProject = async function() {
                 pageData.overlays.push(objData);
             });
 
+            if (typeof window.collectOcrSpansFromContainer === "function") {
+                const ocrHost = wrapper.querySelector(".pageContainer") || wrapper;
+                const ocrSpans = window.collectOcrSpansFromContainer(ocrHost);
+                if (ocrSpans.length) pageData.ocrSpans = ocrSpans;
+            }
+
             // Always record the page so restore page-matching stays stable,
             // even when all overlays were deleted.
             schema.pages.push(pageData);
@@ -1293,6 +1299,7 @@ window.exportPdf = async function(exportScaleOrOpts = 2) {
         if (window.setActiveOverlay) window.setActiveOverlay(null);
 
         let totalFormFields = 0;
+        let totalOcrSpans = 0;
 
         for (let i = 0; i < wrappers.length; i++) {
             const wrapper = wrappers[i];
@@ -1363,6 +1370,11 @@ window.exportPdf = async function(exportScaleOrOpts = 2) {
                 );
                 handles.forEach(h => { h.style.display = "none"; });
 
+                // OCR text is transparent but must not get rasterized into the overlay PNG
+                const textLayer = container.querySelector(".textLayer");
+                const prevTextLayerVis = textLayer ? textLayer.style.visibility : "";
+                if (textLayer) textLayer.style.visibility = "hidden";
+
                 const originalOutlines = [];
                 const originalBlobSrcs = new Map();
 
@@ -1413,6 +1425,7 @@ window.exportPdf = async function(exportScaleOrOpts = 2) {
                     }
                 } finally {
                     if (pdfCanvas) pdfCanvas.style.visibility = "";
+                    if (textLayer) textLayer.style.visibility = prevTextLayerVis;
                     formFields.forEach(f => { f.style.visibility = ""; });
                     handles.forEach(h => { h.style.display = ""; });
                     decorative.forEach((o, idx) => {
@@ -1424,6 +1437,15 @@ window.exportPdf = async function(exportScaleOrOpts = 2) {
                             }
                         }
                     });
+                }
+            }
+
+            // Invisible searchable text from Scan OCR (scans have none in the source page)
+            if (typeof window.embedOcrSpansOnPdfPage === "function" && formFont) {
+                const ocrN = window.embedOcrSpansOnPdfPage(activePage, container, wrapper, formFont);
+                if (ocrN > 0) {
+                    totalOcrSpans += ocrN;
+                    console.log("[exportPdf] page", i + 1, "OCR spans embedded=", ocrN);
                 }
             }
 
@@ -1514,7 +1536,7 @@ window.exportPdf = async function(exportScaleOrOpts = 2) {
         await window.writeSaveDestination(dest, finalBlob);
 
         const embedFailed = designerCount > 0 && (totalFormFields === 0 || verifiedFields === 0);
-        const shouldAlert = totalFormFields > 0 || wasEncrypted || embedFailed || domShellCount > 0;
+        const shouldAlert = totalFormFields > 0 || wasEncrypted || embedFailed || domShellCount > 0 || totalOcrSpans > 0;
         if (shouldAlert) {
             setTimeout(() => {
                 let msg = "";
@@ -1522,12 +1544,27 @@ window.exportPdf = async function(exportScaleOrOpts = 2) {
                     msg = "Form fields could not be written into the PDF (wrote " +
                         totalFormFields + ", verified " + verifiedFields + ").\n\n" +
                         "Open the browser console (F12) and look for [embedAllFormFields] / [exportPdf] logs.";
-                } else if (totalFormFields > 0) {
-                    msg = `Saved with ${totalFormFields} fillable form widget(s).\n\n` +
-                        `Open the PDF in a PDF reader to fill fields, then save a copy.`;
-                } else if (domShellCount > 0 && designerCount === 0) {
-                    msg = "Form shells were visible in the editor but none were collected for export.\n\n" +
-                        "Open F12 console for [exportPdf] CRITICAL logs.";
+                } else {
+                    const parts = [];
+                    if (totalFormFields > 0) {
+                        parts.push(totalFormFields + " fillable form widget(s)");
+                    }
+                    if (totalOcrSpans > 0) {
+                        parts.push("searchable OCR text");
+                    }
+                    if (parts.length) {
+                        msg = "Saved with " + parts.join(" and ") + ".\n\n";
+                        if (totalFormFields > 0) {
+                            msg += "Open the PDF in a PDF reader to fill fields, then save a copy.";
+                        }
+                        if (totalOcrSpans > 0) {
+                            msg += (totalFormFields > 0 ? "\n\n" : "")
+                                + "OCR text is hidden in the file so other PDF readers can search, select, and copy it.";
+                        }
+                    } else if (domShellCount > 0 && designerCount === 0) {
+                        msg = "Form shells were visible in the editor but none were collected for export.\n\n" +
+                            "Open F12 console for [exportPdf] CRITICAL logs.";
+                    }
                 }
                 if (wasEncrypted) {
                     if (msg) msg += "\n\n";
@@ -1536,7 +1573,8 @@ window.exportPdf = async function(exportScaleOrOpts = 2) {
                 }
                 window.customAlert(
                     msg || "PDF saved.",
-                    embedFailed ? "⚠ Export problem" : (totalFormFields > 0 || wasEncrypted ? "✅ PDF ready" : "⚠ PDF saved")
+                    embedFailed ? "⚠ Export problem"
+                        : (totalFormFields > 0 || wasEncrypted || totalOcrSpans > 0 ? "✅ PDF ready" : "⚠ PDF saved")
                 );
             }, 200);
         }
@@ -1805,6 +1843,12 @@ window.applyProjectData = function(schema, rootViewer) {
 
             container.appendChild(el); totalApplied++;
         });
+
+        if (Array.isArray(pageData.ocrSpans) && pageData.ocrSpans.length
+            && typeof window.restoreOcrSpansToContainer === "function") {
+            const restoredOcr = window.restoreOcrSpansToContainer(container, pageData.ocrSpans);
+            if (restoredOcr) totalApplied += restoredOcr;
+        }
     });
 
     if (totalApplied > 0 && window.GaProcessor) {

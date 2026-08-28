@@ -1,12 +1,18 @@
-# Changelog — tabs, restore, load busy (1.5.5 → 1.5.12)
+# Changelog — tabs, restore, load busy (1.5.5 → 1.5.13)
 
-**Product:** `1.5.12`  
-**Cache-bust:** `app/config.js` → `1.5.12-redact-save-howto`  
-**Date:** 2026-08-16  
+**Product:** `1.5.13`  
+**Cache-bust:** `app/config.js` → `1.5.13-ocr-export-restore-toast`  
+**Date:** 2026-08-28  
 
 A pile of "why is my tab blank / why did I save half a PDF" fixes, plus a real redact tool and a save that comes back as the file. Packaging/SVC untouched.
 
 ---
+
+## 1.5.13 — OCR actually lands in the PDF + restore toast timeout
+
+- **OCR export:** Scan OCR used to live only in the on-screen overlay. **Save PDF** now writes it as hidden searchable text so other readers can search/select/copy. **Save Project** remembers the OCR so you can export later.
+- **Restore bar:** the bottom Restore/Dismiss toast auto-hides after **30s**. Hover it (or tab onto Restore/Dismiss) and the clock resets. Times out = Dismiss.
+- Cache-bust: `1.5.13-ocr-export-restore-toast`.
 
 ## 1.5.12 — Redact, save bounce-back, how-to
 
@@ -20,6 +26,7 @@ A pile of "why is my tab blank / why did I save half a PDF" fixes, plus a real r
 
 ## TL;DR (if you're skimming)
 
+- OCR + Save PDF = searchable PDF (not just a pretty overlay). Restore toast doesn't sit there forever.
 - Click-to-redact (D), save-project reopens the file you just wrote, in-app how-to.
 - Multi-file combine: dim + block save until done (no half-sandwich exports).
 - Big single PDF: pages stream in, soft toast, save/print wait — no disco dim.

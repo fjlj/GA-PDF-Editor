@@ -177,6 +177,250 @@ window.resetOcrButtonLabel = function(btn) {
     btn.innerHTML = '<span class="label-full">Scan OCR</span><span class="label-short" aria-hidden="true">OCR</span>';
 };
 
+/**
+ * Transparent text-layer span from OCR (or restored project) geometry.
+ * 1× CSS px in pageContainer / textLayer. Tagged data-ga-ocr so Save PDF
+ * can embed them without duplicating native PDF text.
+ */
+window.buildOcrTextSpan = function(spec) {
+    if (!spec) return null;
+    const textStr = spec.text != null ? String(spec.text) : "";
+    if (!textStr.trim()) return null;
+    const x0 = Number(spec.x);
+    const y0 = Number(spec.y);
+    if (!Number.isFinite(x0) || !Number.isFinite(y0)) return null;
+    const width = Number(spec.w);
+    const height = Number(spec.h);
+    const finalFontSize = Math.max(8, Math.round(Number(spec.fontSize) || height || 8));
+    const span = document.createElement("span");
+    span.textContent = textStr;
+    span.dataset.gaOcr = "1";
+    span.style.position = "absolute";
+    span.style.left = x0 + "px";
+    span.style.top = y0 + "px";
+    span.style.width = (Number.isFinite(width) && width > 0 ? width : 10) + "px";
+    span.style.height = finalFontSize + "px";
+    span.style.fontSize = finalFontSize + "px";
+    span.style.lineHeight = "1";
+    span.style.fontFamily = "sans-serif";
+    span.style.textAlign = "justify";
+    span.style.textAlignLast = "justify";
+    span.style.display = "inline-block";
+    span.style.whiteSpace = "nowrap";
+    span.style.overflow = "hidden";
+    span.style.color = "transparent";
+    return span;
+};
+
+/** Collect OCR-tagged spans from a page (1× CSS geometry). */
+window.collectOcrSpansFromContainer = function(container) {
+    if (!container) return [];
+    const layer = container.querySelector(".textLayer");
+    if (!layer) return [];
+    const out = [];
+    layer.querySelectorAll("span[data-ga-ocr]").forEach((span) => {
+        const text = (span.textContent || "").replace(/\s+/g, " ").trim();
+        if (!text) return;
+        const x = parseFloat(span.style.left);
+        const y = parseFloat(span.style.top);
+        const w = parseFloat(span.style.width);
+        const h = parseFloat(span.style.height) || parseFloat(span.style.fontSize);
+        const fontSize = parseFloat(span.style.fontSize) || h;
+        if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+        out.push({
+            text,
+            x,
+            y,
+            w: Number.isFinite(w) && w > 0 ? w : 10,
+            h: Number.isFinite(h) && h > 0 ? h : 10,
+            fontSize: Number.isFinite(fontSize) && fontSize > 0 ? fontSize : 10
+        });
+    });
+    return out;
+};
+
+/**
+ * Re-inject stored OCR spans into a page's text layer.
+ * @param {{ skipIfTextPresent?: boolean }} [opts]
+ *   skipIfTextPresent — exported PDFs already have PDF text; don't duplicate.
+ */
+window.restoreOcrSpansToContainer = function(container, spans, opts) {
+    if (!container || !Array.isArray(spans) || !spans.length) return 0;
+    const textLayer = container.querySelector(".textLayer");
+    if (!textLayer) return 0;
+    const options = opts && typeof opts === "object" ? opts : {};
+    if (options.skipIfTextPresent) {
+        const existing = (textLayer.innerText || "").replace(/\s/g, "").length;
+        if (existing >= 20) return 0;
+    }
+    textLayer.innerHTML = "";
+    let count = 0;
+    spans.forEach((spec) => {
+        const span = window.buildOcrTextSpan(spec);
+        if (span) {
+            textLayer.appendChild(span);
+            count++;
+        }
+    });
+    if (typeof window.sortTextLayerDOM === "function") window.sortTextLayerDOM(textLayer);
+    textLayer.dataset.ocrApplied = "1";
+    const wrapper = container.closest(".pageWrapper");
+    if (wrapper) wrapper.dataset.ocrApplied = "1";
+    return count;
+};
+
+/** Helvetica / WinAnsi cannot encode every OCR glyph — map or drop extras. */
+window.sanitizeOcrTextForPdfFont = function(text, font) {
+    let s = String(text || "").replace(/\s+/g, " ").trim();
+    if (!s) return "";
+    const replacements = {
+        "\u2018": "'", "\u2019": "'", "\u201A": "'", "\u201B": "'",
+        "\u201C": '"', "\u201D": '"', "\u201E": '"',
+        "\u2013": "-", "\u2014": "-", "\u2212": "-",
+        "\u2022": "*", "\u2023": "*", "\u00B7": "*",
+        "\u2026": "...", "\u00A0": " ", "\u200B": "", "\uFEFF": "",
+        "\u00AE": "(R)", "\u00A9": "(C)", "\u2122": "(TM)"
+    };
+    s = s.replace(/[\u2018\u2019\u201A\u201B\u201C\u201D\u201E\u2013\u2014\u2212\u2022\u2023\u00B7\u2026\u00A0\u200B\uFEFF\u00AE\u00A9\u2122]/g,
+        (ch) => replacements[ch] || "");
+    if (!font || typeof font.encodeText !== "function") return s;
+    try {
+        font.encodeText(s);
+        return s;
+    } catch (_) { /* per-character fallback */ }
+    let out = "";
+    for (const ch of s) {
+        try {
+            font.encodeText(ch);
+            out += ch;
+        } catch (_) {
+            out += "?";
+        }
+    }
+    return out;
+};
+
+/**
+ * Write OCR spans onto a pdf-lib page as invisible searchable text (Tr 3).
+ * Geometry is 1× visual CSS → MediaBox (Y-flip; /Rotate if visualCssPointToPdfMedia exists).
+ * Native PDF text is left alone — only data-ga-ocr spans are added.
+ * @returns {number} spans written
+ */
+window.embedOcrSpansOnPdfPage = function(page, container, wrapper, font) {
+    const spans = window.collectOcrSpansFromContainer(container);
+    if (!spans.length || !page || !font) return 0;
+
+    const PDFLibNS = window.PDFLib || (typeof PDFLib !== "undefined" ? PDFLib : null);
+    let pdfW = 612;
+    let pdfH = 792;
+    try {
+        const sz = page.getSize();
+        pdfW = sz.width;
+        pdfH = sz.height;
+    } catch (_) { /* keep defaults */ }
+
+    const visualW = parseFloat(wrapper && wrapper.dataset.baseWidth) || pdfW;
+    const visualH = parseFloat(wrapper && wrapper.dataset.baseHeight) || pdfH;
+    let rotation = 0;
+    try {
+        rotation = page.getRotation ? page.getRotation().angle : 0;
+    } catch (_) { rotation = 0; }
+    if (!rotation && wrapper && wrapper.dataset.pageRotate) {
+        rotation = parseInt(wrapper.dataset.pageRotate, 10) || 0;
+    }
+
+    const mapPt = (xCss, yCss) => {
+        if (typeof window.visualCssPointToPdfMedia === "function") {
+            return window.visualCssPointToPdfMedia(xCss, yCss, visualW, visualH, pdfW, pdfH, rotation);
+        }
+        return { x: xCss, y: pdfH - yCss };
+    };
+
+    // Register font on this page so Tf uses the resource key, not the display name.
+    let fontKey = null;
+    try {
+        if (typeof page.setFont === "function") page.setFont(font);
+        fontKey = page.fontKey || null;
+    } catch (_) { fontKey = null; }
+
+    const beginText = PDFLibNS && PDFLibNS.beginText;
+    const endText = PDFLibNS && PDFLibNS.endText;
+    const setFontAndSize = PDFLibNS && PDFLibNS.setFontAndSize;
+    const setTextMatrix = PDFLibNS && PDFLibNS.setTextMatrix;
+    const showText = PDFLibNS && PDFLibNS.showText;
+    let setTr = PDFLibNS && PDFLibNS.setTextRenderingMode;
+    if (typeof setTr !== "function" && PDFLibNS && PDFLibNS.PDFOperator && PDFLibNS.PDFNumber) {
+        setTr = (mode) => PDFLibNS.PDFOperator.of("Tr", [PDFLibNS.PDFNumber.of(mode)]);
+    }
+    const canOps = typeof page.pushOperators === "function"
+        && typeof beginText === "function"
+        && typeof setFontAndSize === "function"
+        && typeof setTextMatrix === "function"
+        && typeof showText === "function"
+        && typeof font.encodeText === "function"
+        && !!fontKey;
+
+    let written = 0;
+    for (let i = 0; i < spans.length; i++) {
+        const spec = spans[i];
+        const text = window.sanitizeOcrTextForPdfFont(spec.text, font);
+        if (!text) continue;
+        const x = spec.x;
+        const y = spec.y;
+        const w = Math.max(1, spec.w);
+        const size = Math.max(4, Math.min(96, spec.fontSize || spec.h || 10));
+        const yBase = y + size * 0.8;
+        const start = mapPt(x, yBase);
+        const end = mapPt(x + w, yBase);
+        const top = mapPt(x, y);
+        if (!start || !Number.isFinite(start.x) || !Number.isFinite(start.y)) continue;
+
+        const dx = (end && end.x) - start.x;
+        const dy = (end && end.y) - start.y;
+        const len = Math.hypot(dx, dy);
+        const ux = len > 0.01 ? dx / len : 1;
+        const uy = len > 0.01 ? dy / len : 0;
+        const upx = (top && top.x) - start.x;
+        const upy = (top && top.y) - start.y;
+        const upLen = Math.hypot(upx, upy);
+        let vx = upLen > 0.01 ? upx / upLen : -uy;
+        let vy = upLen > 0.01 ? upy / upLen : ux;
+
+        let nativeW = 0;
+        try { nativeW = font.widthOfTextAtSize(text, size); } catch (_) { nativeW = 0; }
+        const hs = (nativeW > 0.5 && len > 0.5) ? (len / nativeW) : 1;
+        const horiz = Math.max(0.2, Math.min(hs, 8));
+
+        try {
+            if (canOps) {
+                const ops = [beginText()];
+                if (typeof setTr === "function") ops.push(setTr(3));
+                ops.push(setFontAndSize(fontKey, size));
+                ops.push(setTextMatrix(horiz * ux, horiz * uy, vx, vy, start.x, start.y));
+                ops.push(showText(font.encodeText(text)));
+                ops.push(endText());
+                page.pushOperators(...ops);
+            } else {
+                const drawOpts = { x: start.x, y: start.y, size, font, opacity: 0 };
+                if (PDFLibNS && typeof PDFLibNS.degrees === "function") {
+                    const angleDeg = Math.atan2(uy, ux) * (180 / Math.PI);
+                    if (Math.abs(angleDeg) > 0.5) drawOpts.rotate = PDFLibNS.degrees(angleDeg);
+                }
+                page.drawText(text, drawOpts);
+            }
+            written++;
+        } catch (err) {
+            try {
+                page.drawText(text, { x: start.x, y: start.y, size, font, opacity: 0 });
+                written++;
+            } catch (err2) {
+                console.warn("[embedOcr] span failed", err2 && err2.message);
+            }
+        }
+    }
+    return written;
+};
+
 document.getElementById("ocrBtn").addEventListener("click", async (e) => {
     // Active tab only — never scan every open document
     const viewer = (typeof window.getActiveViewer === "function" && window.getActiveViewer())
@@ -197,7 +441,8 @@ document.getElementById("ocrBtn").addEventListener("click", async (e) => {
 
     try {
         // page index for OCR status logger
-        let currentPageNum = 1; 
+        let currentPageNum = 1;
+        let ocrPages = 0; 
 
         if (window.location.protocol === "file:") {
             btn.textContent = "Loading…";
@@ -279,28 +524,15 @@ document.getElementById("ocrBtn").addEventListener("click", async (e) => {
 
                     const finalFontSize = Math.max(8, Math.round(calculatedFontSize));
 
-                    const span = document.createElement("span"); 
-                    span.textContent = textStr; 
-                    
-                    // Keep the physical height perfectly tight to the text
-                    span.style.height = finalFontSize + "px";
-                    span.style.top = (y0 + ((height - finalFontSize) / 2)) + "px"; 
-                    span.style.left = x0 + "px"; 
-                    
-                    span.style.width = (width + 2) + "px"; 
-                    span.style.fontSize = finalFontSize + "px"; 
-                    span.style.lineHeight = "1"; 
-                    span.style.fontFamily = "sans-serif"; 
-
-                    span.style.textAlign = "justify";
-                    span.style.textAlignLast = "justify";
-                    span.style.display = "inline-block"; 
-                    span.style.whiteSpace = "nowrap"; 
-                    span.style.overflow = "hidden"; 
-                    span.style.position = "absolute"; 
-                    span.style.color = "transparent";
-                    
-                    textLayer.appendChild(span);
+                    const span = window.buildOcrTextSpan({
+                        text: textStr,
+                        x: x0,
+                        y: y0 + ((height - finalFontSize) / 2),
+                        w: width + 2,
+                        h: finalFontSize,
+                        fontSize: finalFontSize
+                    });
+                    if (span) textLayer.appendChild(span);
                 };
 
                 line.words.forEach((word, index) => {
@@ -312,11 +544,19 @@ document.getElementById("ocrBtn").addEventListener("click", async (e) => {
                 if (currentChunkWords.length > 0) createSpanFromChunk(currentChunkWords);
             });
             window.sortTextLayerDOM(textLayer);
+            textLayer.dataset.ocrApplied = "1";
+            const pageWrap = container.closest(".pageWrapper");
+            if (pageWrap) pageWrap.dataset.ocrApplied = "1";
+            ocrPages++;
             console.log(`Page ${i + 1} OCR Complete.`);
         }
         
         // kill worker, free RAM
         await worker.terminate();
+
+        if (typeof window.logProjectAudit === "function" && ocrPages > 0) {
+            window.logProjectAudit("OCR_SCAN", { pages: ocrPages });
+        }
 
         btn.textContent = "Done!";
         btn.style.background = "#28a745";

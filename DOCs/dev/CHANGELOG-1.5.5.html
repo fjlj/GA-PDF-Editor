@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
-<title>Changelog — tabs, restore, load busy (1.5.5 → 1.5.12) — GA PDF Editor</title>
+<title>Changelog — tabs, restore, load busy (1.5.5 → 1.5.13) — GA PDF Editor</title>
 <link rel="stylesheet" href="../assets/docs.css">
 </head>
 <body>
@@ -23,12 +23,18 @@
   <div class="eyebrow">Development notes</div>
   <p class="doc-meta"><strong>Source</strong> <code>dev/CHANGELOG-1.5.5.md</code></p>
   <article>
-<h1>Changelog — tabs, restore, load busy (1.5.5 → 1.5.12)</h1>
-<p><strong>Product:</strong> <code>1.5.12</code>  </p>
-<p><strong>Cache-bust:</strong> <code>app/config.js</code> → <code>1.5.12-redact-save-howto</code>  </p>
-<p><strong>Date:</strong> 2026-08-16  </p>
+<h1>Changelog — tabs, restore, load busy (1.5.5 → 1.5.13)</h1>
+<p><strong>Product:</strong> <code>1.5.13</code>  </p>
+<p><strong>Cache-bust:</strong> <code>app/config.js</code> → <code>1.5.13-ocr-export-restore-toast</code>  </p>
+<p><strong>Date:</strong> 2026-08-28  </p>
 <p>A pile of &quot;why is my tab blank / why did I save half a PDF&quot; fixes, plus a real redact tool and a save that comes back as the file. Packaging/SVC untouched.</p>
 <hr>
+<h2>1.5.13 — OCR actually lands in the PDF + restore toast timeout</h2>
+<ul>
+<li><strong>OCR export:</strong> Scan OCR used to live only in the on-screen overlay. <strong>Save PDF</strong> now writes it as hidden searchable text so other readers can search/select/copy. <strong>Save Project</strong> remembers the OCR so you can export later.</li>
+<li><strong>Restore bar:</strong> the bottom Restore/Dismiss toast auto-hides after <strong>30s</strong>. Hover it (or tab onto Restore/Dismiss) and the clock resets. Times out = Dismiss.</li>
+<li>Cache-bust: <code>1.5.13-ocr-export-restore-toast</code>.</li>
+</ul>
 <h2>1.5.12 — Redact, save bounce-back, how-to</h2>
 <ul>
 <li><strong>Redact tool (D):</strong> click or drag over PDF text (or a blank/scan region) and drop black cover bars. Per-line if you lasso a paragraph. Not certified redaction — visual cover until Save PDF.</li>
@@ -40,6 +46,7 @@
 <hr>
 <h2>TL;DR (if you&#39;re skimming)</h2>
 <ul>
+<li>OCR + Save PDF = searchable PDF (not just a pretty overlay). Restore toast doesn&#39;t sit there forever.</li>
 <li>Click-to-redact (D), save-project reopens the file you just wrote, in-app how-to.</li>
 <li>Multi-file combine: dim + block save until done (no half-sandwich exports).</li>
 <li>Big single PDF: pages stream in, soft toast, save/print wait — no disco dim.</li>

@@ -80,6 +80,17 @@ There is no server autosave. Save Project often.
 
 ---
 
+## OCR a scan
+
+1. Open the scanned PDF.
+2. Click **Scan OCR** (or **OCR** on a narrow window).
+3. Wait it out; keep the tab open.
+4. **Save PDF** so the recognized text is actually *in* the file (hidden, searchable). **Save Project** if you still want to edit and export later.
+
+Runs on your machine (English). Pages that already have a text layer may be skipped; hold **Shift** and click to force a rescan.
+
+---
+
 ## Fill a form
 
 **Editor + Pointer**, click the field. If you cannot type, you are probably in Form mode. Press **E** then **V**.

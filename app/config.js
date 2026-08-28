@@ -10,7 +10,7 @@
     /** @type {Readonly<Record<string, unknown>>} */
     const GA_CONFIG = Object.freeze({
         /** Bump this when shipping script/CSS changes so clients re-fetch. */
-        version: "1.5.12-redact-save-howto",
+        version: "1.5.13-ocr-export-restore-toast",
 
         // === Feature flags ===
         /** Multi-document tab bar (VS Code / Acrobat style). Off = classic single canvas. */
@@ -26,6 +26,11 @@
         autoImportNativeForms: true,
         /** Persist open tabs in IndexedDB (file handles and/or PDF bytes) and restore on launch. */
         enableSessionRestore: true,
+        /**
+         * Restore/Dismiss bar auto-hides after this many ms (hover or keyboard
+         * focus resets the clock). 0 = stay until Restore or Dismiss.
+         */
+        sessionRestoreBarTimeoutMs: 30000,
         /**
          * Cache each open PDF's bytes in IndexedDB so tabs restore even without a
          * FileSystemFileHandle (normal File menu / &lt;input type=file&gt; opens).

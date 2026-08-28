@@ -861,7 +861,27 @@
         const no = document.createElement("button");
         no.textContent = "Dismiss";
         no.style.cssText = "background:transparent;color:#ccc;border:1px solid #555;border-radius:4px;padding:6px 12px;cursor:pointer;";
+        let restoreBarTimer = null;
+        const stopRestoreBarTimer = () => {
+            if (restoreBarTimer) {
+                clearTimeout(restoreBarTimer);
+                restoreBarTimer = null;
+            }
+        };
+        const armRestoreBarTimer = () => {
+            const ms = Number(cfg("sessionRestoreBarTimeoutMs", 30000));
+            if (!(ms > 0)) return;
+            stopRestoreBarTimer();
+            restoreBarTimer = setTimeout(() => {
+                restoreBarTimer = null;
+                if (!bar.isConnected) return;
+                bar.remove();
+                releaseSessionPersistHold();
+            }, ms);
+        };
+
         yes.addEventListener("click", async () => {
+            stopRestoreBarTimer();
             bar.remove();
             yes.disabled = true;
             no.disabled = true;
@@ -888,12 +908,21 @@
             }
         });
         no.addEventListener("click", () => {
+            stopRestoreBarTimer();
             bar.remove();
             releaseSessionPersistHold(); // keep only what they just opened
+        });
+        bar.addEventListener("pointerenter", stopRestoreBarTimer);
+        bar.addEventListener("pointerleave", armRestoreBarTimer);
+        bar.addEventListener("focusin", stopRestoreBarTimer);
+        bar.addEventListener("focusout", (e) => {
+            if (e.relatedTarget && bar.contains(e.relatedTarget)) return;
+            armRestoreBarTimer();
         });
         bar.appendChild(yes);
         bar.appendChild(no);
         document.body.appendChild(bar);
+        armRestoreBarTimer();
     }
 
     /**
