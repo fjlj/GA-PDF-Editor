@@ -1536,7 +1536,7 @@ window.exportPdf = async function(exportScaleOrOpts = 2) {
         await window.writeSaveDestination(dest, finalBlob);
 
         const embedFailed = designerCount > 0 && (totalFormFields === 0 || verifiedFields === 0);
-        const shouldAlert = totalFormFields > 0 || wasEncrypted || embedFailed || domShellCount > 0 || totalOcrSpans > 0;
+        const shouldAlert = totalFormFields > 0 || wasEncrypted || embedFailed || domShellCount > 0;
         if (shouldAlert) {
             setTimeout(() => {
                 let msg = "";
@@ -1544,27 +1544,12 @@ window.exportPdf = async function(exportScaleOrOpts = 2) {
                     msg = "Form fields could not be written into the PDF (wrote " +
                         totalFormFields + ", verified " + verifiedFields + ").\n\n" +
                         "Open the browser console (F12) and look for [embedAllFormFields] / [exportPdf] logs.";
-                } else {
-                    const parts = [];
-                    if (totalFormFields > 0) {
-                        parts.push(totalFormFields + " fillable form widget(s)");
-                    }
-                    if (totalOcrSpans > 0) {
-                        parts.push("searchable OCR text");
-                    }
-                    if (parts.length) {
-                        msg = "Saved with " + parts.join(" and ") + ".\n\n";
-                        if (totalFormFields > 0) {
-                            msg += "Open the PDF in a PDF reader to fill fields, then save a copy.";
-                        }
-                        if (totalOcrSpans > 0) {
-                            msg += (totalFormFields > 0 ? "\n\n" : "")
-                                + "OCR text is hidden in the file so other PDF readers can search, select, and copy it.";
-                        }
-                    } else if (domShellCount > 0 && designerCount === 0) {
-                        msg = "Form shells were visible in the editor but none were collected for export.\n\n" +
-                            "Open F12 console for [exportPdf] CRITICAL logs.";
-                    }
+                } else if (totalFormFields > 0) {
+                    msg = `Saved with ${totalFormFields} fillable form widget(s).\n\n` +
+                        `Open the PDF in a PDF reader to fill fields, then save a copy.`;
+                } else if (domShellCount > 0 && designerCount === 0) {
+                    msg = "Form shells were visible in the editor but none were collected for export.\n\n" +
+                        "Open F12 console for [exportPdf] CRITICAL logs.";
                 }
                 if (wasEncrypted) {
                     if (msg) msg += "\n\n";
@@ -1573,8 +1558,7 @@ window.exportPdf = async function(exportScaleOrOpts = 2) {
                 }
                 window.customAlert(
                     msg || "PDF saved.",
-                    embedFailed ? "⚠ Export problem"
-                        : (totalFormFields > 0 || wasEncrypted || totalOcrSpans > 0 ? "✅ PDF ready" : "⚠ PDF saved")
+                    embedFailed ? "⚠ Export problem" : (totalFormFields > 0 || wasEncrypted ? "✅ PDF ready" : "⚠ PDF saved")
                 );
             }, 200);
         }
