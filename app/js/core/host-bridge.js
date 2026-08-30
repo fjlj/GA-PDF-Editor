@@ -19,7 +19,11 @@ window.openFromHostUrls = async function (entries) {
             const type = lower.endsWith(".pdf")
                 ? "application/pdf"
                 : (lower.endsWith(".gapdf") ? "application/octet-stream" : (blob.type || "application/octet-stream"));
-            files.push(new File([blob], entry.name, { type: type }));
+            const file = new File([blob], entry.name, { type: type });
+            if (entry.path && typeof window.stampFileSourcePath === "function") {
+                window.stampFileSourcePath(file, entry.path);
+            }
+            files.push(file);
         } catch (err) {
             console.error("openFromHostUrls failed for", entry.name, err);
             if (typeof window.customAlert === "function") {
@@ -38,7 +42,11 @@ window.openFromHostUrls = async function (entries) {
     // Tabs on → one file, one tab. Tabs off → classic pile-into-active.
     if (window.GaWorkspace && window.GaWorkspace.tabbed && window.GaWorkspace.tabbed()
         && typeof window.GaWorkspace.openFilesAsTabs === "function") {
-        await window.GaWorkspace.openFilesAsTabs(files.map((f) => ({ file: f, handle: null })));
+        await window.GaWorkspace.openFilesAsTabs(files.map((f) => ({
+            file: f,
+            handle: null,
+            sourcePath: (typeof window.fileSourcePath === "function" ? window.fileSourcePath(f) : "") || null
+        })));
     } else if (typeof window.processPdfFiles === "function") {
         await window.processPdfFiles(files, false);
     } else {

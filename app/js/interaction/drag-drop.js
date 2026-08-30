@@ -183,6 +183,9 @@ if (window.__TAURI__) {
                 const file = new File([fileBytes], fileName, { 
                     type: fileName.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'application/octet-stream' 
                 });
+                if (typeof window.stampFileSourcePath === "function") {
+                    window.stampFileSourcePath(file, filePath);
+                }
 
                 // Filter for our formats (Images dropped OS-level don't have mouse coordinates, 
                 // so we restrict Tauri drops to PDFs/GAPDFs for now!)

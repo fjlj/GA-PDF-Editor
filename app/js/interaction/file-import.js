@@ -13,6 +13,22 @@ window.pendingImportHandles = [];
  */
 window.pendingImportIntent = null;
 
+/** OS path when the host/Tauri/Electron actually gave us one. Browsers never do for File → Open. */
+window.fileSourcePath = function(file, explicit) {
+    const ok = (v) => {
+        const s = v == null ? "" : String(v);
+        return (s.length > 2 && (s.indexOf("\\") !== -1 || s.indexOf("/") !== -1)) ? s : "";
+    };
+    return ok(explicit) || ok(file && file.path) || ok(file && file._sourcePath) || "";
+};
+window.stampFileSourcePath = function(file, path) {
+    const p = window.fileSourcePath(null, path);
+    if (file && p) {
+        try { file._sourcePath = p; } catch (_) { /* File may be sealed */ }
+    }
+    return file;
+};
+
 function activePageCount() {
     if (window.GaWorkspace && typeof window.GaWorkspace.activePageCount === "function") {
         return window.GaWorkspace.activePageCount();
@@ -53,10 +69,11 @@ async function loadFilesIntoActiveTab(pdfFiles, handles) {
             || document.getElementById("viewer");
 
         window.currentPdfName = pdfFiles[0].name;
+        const srcPath = window.fileSourcePath(pdfFiles[0]) || undefined;
         if (ws && ws.setDocTitle && targetDoc) {
-            ws.setDocTitle(targetDoc, pdfFiles[0].name, handles[0] || null);
+            ws.setDocTitle(targetDoc, pdfFiles[0].name, handles[0] || null, srcPath);
         } else if (ws && ws.setActiveTitle) {
-            ws.setActiveTitle(pdfFiles[0].name, handles[0] || null);
+            ws.setActiveTitle(pdfFiles[0].name, handles[0] || null, srcPath);
         } else if (ws && ws.setActiveFileHandle && handles[0]) {
             ws.setActiveFileHandle(handles[0]);
         }
@@ -68,7 +85,7 @@ async function loadFilesIntoActiveTab(pdfFiles, handles) {
             await window.renderPDF(await pdfFiles[i].arrayBuffer(), true, { viewer: targetViewer });
         }
         if (ws && ws.setDocTitle && targetDoc) {
-            ws.setDocTitle(targetDoc, pdfFiles[0].name, handles[0] || null);
+            ws.setDocTitle(targetDoc, pdfFiles[0].name, handles[0] || null, window.fileSourcePath(pdfFiles[0]) || undefined);
         }
 
         if (window.pendingProjectData) {
@@ -409,7 +426,11 @@ document.getElementById("dropNewBtn").addEventListener("click", async () => {
 
     // Tabbed: open each file in its own tab
     if (tabbedMode() && window.GaWorkspace && typeof window.GaWorkspace.openFilesAsTabs === "function") {
-        const items = files.map((file, i) => ({ file, handle: handles[i] || null }));
+        const items = files.map((file, i) => ({
+            file,
+            handle: handles[i] || null,
+            sourcePath: window.fileSourcePath(file) || null
+        }));
         await window.GaWorkspace.openFilesAsTabs(items);
         return;
     }

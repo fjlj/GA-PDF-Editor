@@ -50,7 +50,8 @@
                     zoom: t.zoom,
                     fileHandle: t.fileHandle || null,
                     blobKey: t.blobKey || null,
-                    hasContent: !!t.hasContent
+                    hasContent: !!t.hasContent,
+                    sourcePath: t.sourcePath || null
                 };
             }).filter(Boolean)
         };
@@ -440,6 +441,7 @@
             scrollTop: 0,
             pdfName: (opts.title && !isPlaceholderName(opts.title)) ? opts.title : (opts.title || "Untitled"),
             fileHandle: opts.fileHandle || null,
+            sourcePath: opts.sourcePath || null,
             undoStack: [],
             redoStack: [],
             savePoint: 0,
@@ -623,7 +625,7 @@
      * Set title/handle on a specific doc bag (not "whatever is active").
      * Critical during multi-tab open/restore races.
      */
-    function setDocTitle(doc, name, fileHandle) {
+    function setDocTitle(doc, name, fileHandle, sourcePath) {
         if (!doc) return;
         if (name) {
             doc.pdfName = name;
@@ -635,15 +637,21 @@
         if (fileHandle !== undefined) {
             doc.fileHandle = fileHandle || null;
         }
+        if (sourcePath !== undefined) {
+            const p = (typeof global.fileSourcePath === "function")
+                ? global.fileSourcePath(null, sourcePath)
+                : (sourcePath ? String(sourcePath) : "");
+            doc.sourcePath = p || null;
+        }
         promoteIfNeeded(doc); // real name? you're a real tab now
         if (doc.id === activeId) updateDocumentTitle();
         renderTabBar();
         schedulePersist();
     }
 
-    function setActiveTitle(name, fileHandle) {
+    function setActiveTitle(name, fileHandle, sourcePath) {
         const doc = activeDoc() || ensureActiveDocument();
-        setDocTitle(doc, name, fileHandle);
+        setDocTitle(doc, name, fileHandle, sourcePath);
     }
 
     function setActiveFileHandle(handle) {
@@ -680,7 +688,7 @@
             tab.setAttribute("role", "tab");
             tab.setAttribute("aria-selected", doc.id === activeId ? "true" : "false");
             tab.dataset.docId = doc.id;
-            tab.title = doc.title;
+            tab.title = doc.sourcePath || doc.title;
 
             const label = document.createElement("span");
             label.className = "doc-tab-label";
@@ -801,7 +809,8 @@
                 zoom: d.zoom,
                 fileHandle: d.fileHandle || null,
                 blobKey: d.blobKey || (pageCountIn(d.viewer) > 0 ? blobKeyFor(d.id) : null),
-                hasContent: pageCountIn(d.viewer) > 0
+                hasContent: pageCountIn(d.viewer) > 0,
+                sourcePath: d.sourcePath || null
             }))
         };
         await store.set(key, payload);
@@ -1023,7 +1032,8 @@
                     title,
                     fileHandle: handle,
                     activate: false,
-                    spare: false
+                    spare: false,
+                    sourcePath: t.sourcePath || null
                 });
                 if (t.id) idMap.set(t.id, doc.id);
                 lastRestoredId = doc.id;
@@ -1038,7 +1048,7 @@
                 }
                 doc.zoom = Number(t.zoom) > 0 ? Number(t.zoom) : defaultZoom();
                 doc.pdfName = title;
-                setDocTitle(doc, title, handle);
+                setDocTitle(doc, title, handle, t.sourcePath || undefined);
 
                 if (typeof global.setDocLoadStatus === "function") {
                     const label = title || "document";
@@ -1052,7 +1062,7 @@
                 if (typeof global.renderPDF === "function") {
                     await global.renderPDF(arrayBuffer, false, { viewer: doc.viewer });
                 }
-                setDocTitle(doc, title, handle);
+                setDocTitle(doc, title, handle, t.sourcePath || undefined);
                 await rememberDocBytes(arrayBuffer, doc);
                 restored += 1;
             } catch (err) {
@@ -1100,9 +1110,18 @@
         const list = Array.from(items || []).filter(Boolean);
         if (list.length === 0) return;
 
+        const pathOf = (file, extra) => (typeof global.fileSourcePath === "function")
+            ? global.fileSourcePath(file, extra)
+            : ((file && (file.path || file._sourcePath)) || extra || "");
         const normalized = list.map((item) => {
-            if (item instanceof File) return { file: item, handle: null };
-            if (item && item.file) return { file: item.file, handle: item.handle || null };
+            if (item instanceof File) return { file: item, handle: null, sourcePath: pathOf(item) };
+            if (item && item.file) {
+                return {
+                    file: item.file,
+                    handle: item.handle || null,
+                    sourcePath: pathOf(item.file, item.sourcePath)
+                };
+            }
             return null;
         }).filter(Boolean);
 
@@ -1117,7 +1136,7 @@
             if (!tabbed() || opts.replaceActive) {
                 const doc = ensureActiveDocument();
                 const first = normalized[0];
-                setDocTitle(doc, first.file.name, first.handle);
+                setDocTitle(doc, first.file.name, first.handle, first.sourcePath || undefined);
                 if (typeof global.renderPDF === "function") {
                     await global.renderPDF(await first.file.arrayBuffer(), false, { viewer: doc.viewer });
                 }
@@ -1127,7 +1146,7 @@
                     }
                     await global.renderPDF(await normalized[i].file.arrayBuffer(), true, { viewer: doc.viewer });
                 }
-                setDocTitle(doc, first.file.name, first.handle);
+                setDocTitle(doc, first.file.name, first.handle, first.sourcePath || undefined);
                 schedulePersist();
                 return;
             }
@@ -1136,17 +1155,17 @@
                 if (showBusy) {
                     global.showLoading(`Opening PDF ${i + 1} of ${total}…`);
                 }
-                const { file, handle } = normalized[i];
+                const { file, handle, sourcePath } = normalized[i];
                 let doc = activeDoc();
                 const emptyActive = doc && pageCountIn(doc.viewer) === 0;
                 if (i === 0 && emptyActive) {
-                    setDocTitle(doc, file.name, handle);
+                    setDocTitle(doc, file.name, handle, sourcePath || undefined);
                 } else {
-                    doc = createDocument({ title: file.name, fileHandle: handle, activate: true });
-                    setDocTitle(doc, file.name, handle);
+                    doc = createDocument({ title: file.name, fileHandle: handle, activate: true, sourcePath: sourcePath || null });
+                    setDocTitle(doc, file.name, handle, sourcePath || undefined);
                 }
                 await global.renderPDF(await file.arrayBuffer(), false, { viewer: doc.viewer });
-                setDocTitle(doc, file.name, handle);
+                setDocTitle(doc, file.name, handle, sourcePath || undefined);
                 if (doc.id !== activeId) {
                     activateDocument(doc.id);
                 }
@@ -1197,7 +1216,8 @@
                                 global.showLoading(`Combining PDF 1 of ${total}…`);
                             }
                             const doc = ensureActiveDocument();
-                            setDocTitle(doc, items[0].file.name, items[0].handle);
+                            setDocTitle(doc, items[0].file.name, items[0].handle,
+                                (typeof global.fileSourcePath === "function" ? global.fileSourcePath(items[0].file) : "") || undefined);
                             await global.renderPDF(await items[0].file.arrayBuffer(), false, {
                                 viewer: doc.viewer
                             });
@@ -1209,7 +1229,8 @@
                                     viewer: doc.viewer
                                 });
                             }
-                            setDocTitle(doc, items[0].file.name, items[0].handle);
+                            setDocTitle(doc, items[0].file.name, items[0].handle,
+                                (typeof global.fileSourcePath === "function" ? global.fileSourcePath(items[0].file) : "") || undefined);
                             try {
                                 global.history.replaceState({}, document.title, global.location.pathname || "./");
                             } catch (_) { /* ignore */ }
