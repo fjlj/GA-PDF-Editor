@@ -75,6 +75,22 @@ window.renderPage = async function(pdf, pageNum, targetViewer) {
 	wrapper.dataset.originalPageNum = pageNum;
     wrapper.dataset.pageId = `${pdf.fingerprints[0]}_page_${pageNum}`;
     wrapper.dataset.baseWidth = baseWidth; wrapper.dataset.baseHeight = baseHeight;
+    // PDF /Rotate and page.view — export inverts this viewport so widgets
+    // land on the printed lines (crop origin and rotation included).
+    try {
+        wrapper.dataset.pageRotate = String(
+            (page.rotate != null ? page.rotate : (viewport1x && viewport1x.rotation)) || 0
+        );
+    } catch (_) {
+        wrapper.dataset.pageRotate = "0";
+    }
+    try {
+        if (page.view && page.view.length >= 4) {
+            wrapper.dataset.viewBox = [
+                page.view[0], page.view[1], page.view[2], page.view[3]
+            ].join(",");
+        }
+    } catch (_) { /* ignore */ }
     if (window.GaProcessor) {
         window.GaProcessor.ensureId(viewer, "viewer");
     }

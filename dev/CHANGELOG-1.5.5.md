@@ -1,12 +1,17 @@
-# Changelog — tabs, restore, load busy (1.5.5 → 1.5.13)
+# Changelog — tabs, restore, load busy (1.5.5 → 1.5.14)
 
-**Product:** `1.5.13`  
-**Cache-bust:** `app/config.js` → `1.5.13-ocr-export-restore-toast`  
-**Date:** 2026-08-28  
+**Product:** `1.5.14`  
+**Cache-bust:** `app/config.js` → `1.5.14-form-field-align`  
+**Date:** 2026-10-22  
 
 A pile of "why is my tab blank / why did I save half a PDF" fixes, plus a real redact tool and a save that comes back as the file. Packaging/SVC untouched.
 
 ---
+
+## 1.5.14 — Form fields stay on their boxes
+
+- **Form export:** filling a field and hitting Save PDF was sliding the widget off the printed line. pdf-lib's default border grew and shifted every box, and the old Y-flip ignored crop boxes and page rotation. Unmoved fields now keep the original rectangle. Moved fields use the same viewport as the on-screen page. Alignment, max length, and comb come along. Re-open the PDF once so the page stores its view box, then export. OCR on cropped or rotated pages uses that same map.
+- Cache-bust: `1.5.14-form-field-align`.
 
 ## 1.5.13 — OCR actually lands in the PDF + restore toast timeout
 
@@ -26,6 +31,7 @@ A pile of "why is my tab blank / why did I save half a PDF" fixes, plus a real r
 
 ## TL;DR (if you're skimming)
 
+- Filled form fields stay on the printed boxes after Save PDF (crop box, rotation, and pdf-lib's default border were the slide).
 - OCR + Save PDF = searchable PDF (not just a pretty overlay). Restore toast doesn't sit there forever.
 - Click-to-redact (D), save-project reopens the file you just wrote, in-app how-to.
 - Multi-file combine: dim + block save until done (no half-sandwich exports).

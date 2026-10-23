@@ -97,6 +97,11 @@ window.makeDraggable = function(el, resizeHandle = null, dragHandle = null) {
 
         if (e.altKey) {
             const clone = el.cloneNode(true);
+            if (clone.classList.contains("formFieldOverlay")) {
+                // A copy is a new widget. Do not reuse the source field's PDF rect.
+                delete clone.dataset.pdfRect;
+                delete clone.dataset.importBox;
+            }
             const oldDelete = clone.querySelector(".deleteHandle");
             if (oldDelete) oldDelete.replaceWith(window.createDeleteHandle(clone));
             

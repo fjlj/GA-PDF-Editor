@@ -254,6 +254,22 @@ window.createFormFieldOverlay = function(container, opts = {}) {
     el.dataset.defaultValue = opts.defaultValue != null ? String(opts.defaultValue) : "";
     el.dataset.fontSize = String(opts.fontSize || 12);
     if (opts.nativeId) el.dataset.nativeId = String(opts.nativeId);
+    // Original widget /Rect. Export reuses it when the shell has not been moved.
+    if (opts.pdfRect && opts.pdfRect.length >= 4) {
+        const pr = opts.pdfRect.slice(0, 4).map((n) => Number(n));
+        if (pr.every((n) => Number.isFinite(n))) el.dataset.pdfRect = pr.join(",");
+    }
+    if (opts.importBox && Number.isFinite(Number(opts.importBox.x))) {
+        el.dataset.importBox = [opts.importBox.x, opts.importBox.y, opts.importBox.w, opts.importBox.h].join(",");
+    } else if (el.dataset.pdfRect) {
+        el.dataset.importBox = [x, y, w, h].join(",");
+    }
+    if (opts.textAlign === 0 || opts.textAlign === 1 || opts.textAlign === 2
+        || opts.textAlign === "0" || opts.textAlign === "1" || opts.textAlign === "2") {
+        el.dataset.textAlign = String(opts.textAlign);
+    }
+    if (opts.maxLen > 0) el.dataset.maxLen = String(parseInt(opts.maxLen, 10));
+    if (opts.comb) el.dataset.comb = "1";
 
     if (type === "dropdown") {
         const options = Array.isArray(opts.options) && opts.options.length
@@ -643,8 +659,32 @@ window.serializeFormFieldElement = function(el) {
         optionValue: el.dataset.optionValue || "",
         options,
         nativeId: el.dataset.nativeId || null,
-        importedNative: el.dataset.importedNative || null
+        importedNative: el.dataset.importedNative || null,
+        pdfRect: window.parseNumberList ? window.parseNumberList(el.dataset.pdfRect, 4) : null,
+        importBox: window.parseImportBox ? window.parseImportBox(el.dataset.importBox) : null,
+        textAlign: (el.dataset.textAlign != null && el.dataset.textAlign !== "")
+            ? parseInt(el.dataset.textAlign, 10) : null,
+        maxLen: parseInt(el.dataset.maxLen, 10) || null,
+        comb: el.dataset.comb === "1"
     };
+};
+
+/** Parse "a,b,c,..." into `count` finite numbers, or null. */
+window.parseNumberList = function(value, count) {
+    let parts = null;
+    if (Array.isArray(value)) parts = value.slice(0, count);
+    else if (typeof value === "string" && value) parts = value.split(",").slice(0, count);
+    else return null;
+    if (!parts || parts.length < count) return null;
+    const nums = parts.map((n) => typeof n === "number" ? n : parseFloat(n));
+    if (nums.some((n) => !Number.isFinite(n))) return null;
+    return nums;
+};
+
+window.parseImportBox = function(value) {
+    const nums = window.parseNumberList(value, 4);
+    if (!nums) return null;
+    return { x: nums[0], y: nums[1], w: nums[2], h: nums[3] };
 };
 
 window.serializeFormFieldsFromContainer = function(container) {
@@ -811,10 +851,12 @@ window.collectNativeFormFieldsFromWrappers = function(wrappers) {
             }
 
             const sRect = section.getBoundingClientRect();
-            const x = sRect.left - cRect.left;
-            const y = sRect.top - cRect.top;
-            const ww = Math.max(8, sRect.width);
-            const hh = Math.max(8, sRect.height);
+            // pageContainer is CSS-scaled by currentZoom; screen deltas are zoomed.
+            const zoom = window.currentZoom > 0 ? window.currentZoom : 1;
+            const x = (sRect.left - cRect.left) / zoom;
+            const y = (sRect.top - cRect.top) / zoom;
+            const ww = Math.max(8, sRect.width / zoom);
+            const hh = Math.max(8, sRect.height / zoom);
             if (!Number.isFinite(x) || !Number.isFinite(y) || ww < 2 || hh < 2) return;
 
             let fieldType = "text";
@@ -877,7 +919,12 @@ window.restoreFormFieldOverlay = function(container, obj) {
         optionValue: obj.optionValue,
         pushHistory: false,
         activate: false,
-        nativeId: obj.nativeId || null
+        nativeId: obj.nativeId || null,
+        pdfRect: obj.pdfRect || null,
+        importBox: obj.importBox || null,
+        textAlign: obj.textAlign,
+        maxLen: obj.maxLen,
+        comb: obj.comb
     });
     if (el && obj.importedNative) el.dataset.importedNative = "1";
     // Always treat restored fields that have a nativeId as imported twins
@@ -905,19 +952,33 @@ window.restoreFormFieldOverlay = function(container, obj) {
 };
 
 /**
- * CSS top-left box → PDF bottom-left box on a page of size pdfW×pdfH.
+ * CSS top-left box (PDF.js visual viewport) → PDF user-space box (bottom-left).
  * ALWAYS returns finite numbers — NaN boxes make pdf-lib addToPage throw AFTER
  * createTextField already registered the field (fields on form, zero page widgets).
+ *
+ * The CSS page is the PDF.js viewport of page.view (CropBox ∩ MediaBox), not
+ * pdf-lib getSize() (MediaBox size, swapped on /Rotate 90/270, origin forced
+ * to 0). Inverting that viewport keeps widgets on the printed lines.
+ *
+ * Imported fields that have not been moved reuse their original /Rect.
+ *
+ * @param {object} f  { x, y, w, h } in visual CSS px
+ * @param {number} pdfW fallback width when no view box is known
+ * @param {number} pdfH fallback height when no view box is known
+ * @param {{ rotation?: number, visualW?: number, visualH?: number, viewBox?: number[] }} [opts]
  */
-window.cssBoxToPdfBox = function(f, pdfW, pdfH) {
+window.cssBoxToPdfBox = function(f, pdfW, pdfH, opts) {
     const num = (v, fallback) => {
         const n = typeof v === "number" ? v : parseFloat(v);
         return Number.isFinite(n) ? n : fallback;
     };
-    let pw = num(pdfW, 612);
-    let ph = num(pdfH, 792);
-    if (pw < 1) pw = 612;
-    if (ph < 1) ph = 792;
+
+    const options = opts && typeof opts === "object" ? opts : {};
+    const rotation = ((num(options.rotation, 0) % 360) + 360) % 360;
+    let visualW = num(options.visualW, num(pdfW, 612));
+    let visualH = num(options.visualH, num(pdfH, 792));
+    if (visualW < 1) visualW = 612;
+    if (visualH < 1) visualH = 792;
 
     let w = num(f && f.w, 100);
     let h = num(f && f.h, 24);
@@ -926,17 +987,139 @@ window.cssBoxToPdfBox = function(f, pdfW, pdfH) {
 
     let x = num(f && f.x, 0);
     let yCss = num(f && f.y, 0);
-    x = Math.max(0, Math.min(x, Math.max(0, pw - 2)));
-    let y = ph - yCss - h;
-    if (!Number.isFinite(y) || y < 0) y = 0;
-    if (y + h > ph) y = Math.max(0, ph - h);
+
+    // Fill-only: shell still sits where import placed it → keep the source /Rect.
+    const importBox = f && f.importBox;
+    const pdfRect = f && f.pdfRect;
+    if (importBox && pdfRect && pdfRect.length >= 4
+        && [pdfRect[0], pdfRect[1], pdfRect[2], pdfRect[3]].every((n) => Number.isFinite(Number(n)))) {
+        const moved = Math.abs(x - num(importBox.x, x))
+            + Math.abs(yCss - num(importBox.y, yCss))
+            + Math.abs(w - num(importBox.w, w))
+            + Math.abs(h - num(importBox.h, h));
+        if (moved < 1.25) {
+            const x1 = Math.min(Number(pdfRect[0]), Number(pdfRect[2]));
+            const y1 = Math.min(Number(pdfRect[1]), Number(pdfRect[3]));
+            const x2 = Math.max(Number(pdfRect[0]), Number(pdfRect[2]));
+            const y2 = Math.max(Number(pdfRect[1]), Number(pdfRect[3]));
+            return {
+                x: x1,
+                y: y1,
+                width: Math.max(1, x2 - x1),
+                height: Math.max(1, y2 - y1)
+            };
+        }
+    }
+
+    const view = (typeof window.pageViewBoxForCss === "function")
+        ? window.pageViewBoxForCss({
+            viewBox: options.viewBox,
+            rotation,
+            visualW,
+            visualH,
+            pdfW,
+            pdfH
+        })
+        : [0, 0, visualW, visualH];
+
+    const mapPt = (cx, cy) => {
+        if (typeof window.visualCssPointToPdfMedia === "function") {
+            return window.visualCssPointToPdfMedia(
+                cx, cy, visualW, visualH, pdfW, pdfH, rotation, view
+            );
+        }
+        return { x: cx, y: (view[3] || visualH) - cy };
+    };
+
+    const corners = [
+        mapPt(x, yCss),
+        mapPt(x + w, yCss),
+        mapPt(x + w, yCss + h),
+        mapPt(x, yCss + h)
+    ];
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    corners.forEach((p) => {
+        if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.y)) return;
+        if (p.x < minX) minX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y > maxY) maxY = p.y;
+    });
+    if (!Number.isFinite(minX)) {
+        return { x: view[0] || 0, y: view[1] || 0, width: 1, height: 1 };
+    }
+    let boxW = Math.max(1, maxX - minX);
+    let boxH = Math.max(1, maxY - minY);
+
+    // Keep the widget inside the view the page was drawn in. Do not clamp to
+    // pdf-lib getSize(), which is the wrong rectangle on rotated pages.
+    const x0 = view[0], y0 = view[1], x1 = view[2], y1 = view[3];
+    if (minX < x0) { boxW -= (x0 - minX); minX = x0; }
+    if (minY < y0) { boxH -= (y0 - minY); minY = y0; }
+    if (minX + boxW > x1) boxW = x1 - minX;
+    if (minY + boxH > y1) boxH = y1 - minY;
+    if (!(boxW > 0)) boxW = 1;
+    if (!(boxH > 0)) boxH = 1;
 
     return {
-        x: Number(x) || 0,
-        y: Number(y) || 0,
-        width: Number(w) || 1,
-        height: Number(h) || 1
+        x: Number(minX) || 0,
+        y: Number(minY) || 0,
+        width: Number(boxW) || 1,
+        height: Number(boxH) || 1
     };
+};
+
+/**
+ * Options for pdf-lib addToPage / addOptionToPage.
+ * pdf-lib defaults borderWidth to 1, then grows /Rect by that amount and
+ * shifts it by borderWidth/2, and paints a white fill plus a black stroke.
+ * Re-embedded fields then sit off the printed lines. A zero border and no
+ * fill keep the rectangle we computed.
+ */
+window.acroWidgetBoxOptions = function(box, extra) {
+    const b = box || {};
+    const o = {
+        x: Number(b.x) || 0,
+        y: Number(b.y) || 0,
+        width: Math.max(1, Number(b.width) || 1),
+        height: Math.max(1, Number(b.height) || 1),
+        borderWidth: 0,
+        borderColor: undefined,
+        backgroundColor: undefined
+    };
+    if (extra && typeof extra === "object") {
+        Object.keys(extra).forEach((key) => {
+            if (extra[key] !== undefined) o[key] = extra[key];
+        });
+    }
+    return o;
+};
+
+/**
+ * Copy justification / comb / max length from the source widget.
+ * pdf-lib otherwise left-aligns every field, so centered and combed
+ * values no longer sit in the printed cells.
+ */
+window.applyPdfTextFieldLayout = function(tf, f) {
+    if (!tf || !f) return;
+    const PDFLibNS = window.PDFLib || (typeof PDFLib !== "undefined" ? PDFLib : null);
+    const align = parseInt(f.textAlign, 10);
+    if (PDFLibNS && PDFLibNS.TextAlignment && align >= 0 && align <= 2) {
+        const map = [
+            PDFLibNS.TextAlignment.Left,
+            PDFLibNS.TextAlignment.Center,
+            PDFLibNS.TextAlignment.Right
+        ];
+        try { tf.setAlignment(map[align]); } catch (_) { /* ignore */ }
+    }
+    const maxLen = parseInt(f.maxLen, 10);
+    const text = f.defaultValue != null ? String(f.defaultValue) : "";
+    if (Number.isFinite(maxLen) && maxLen > 0 && text.length <= maxLen) {
+        try { tf.setMaxLength(maxLen); } catch (_) { /* ignore */ }
+    }
+    if (f.comb && Number.isFinite(maxLen) && maxLen > 0 && typeof tf.enableCombing === "function") {
+        try { tf.enableCombing(); } catch (_) { /* ignore */ }
+    }
 };
 
 /**
@@ -1004,13 +1187,9 @@ window.embedPdfTextField = function(form, page, name, box, opts = {}) {
     try {
         if (opts.multiline) tf.enableMultiline();
     } catch (_) { /* ignore */ }
-    tf.addToPage(page, {
-        x: box.x,
-        y: box.y,
-        width: box.width,
-        height: box.height
-    });
+    tf.addToPage(page, window.acroWidgetBoxOptions(box));
     const text = opts.defaultValue != null ? String(opts.defaultValue) : "";
+    window.applyPdfTextFieldLayout(tf, opts);
     try { tf.setText(text); } catch (_) { /* ignore */ }
 
     const font = opts.font || null;
@@ -1073,7 +1252,7 @@ window.embedOneFormField = function(form, pdfDoc, page, f, box, font, name) {
 
     if (type === "checkbox") {
         const cb = form.createCheckBox(name);
-        addWithFallback(cb, (b) => cb.addToPage(page, b));
+        addWithFallback(cb, (b) => cb.addToPage(page, window.acroWidgetBoxOptions(b)));
         try {
             if (f.defaultValue === "1") cb.check();
             else cb.uncheck();
@@ -1084,11 +1263,12 @@ window.embedOneFormField = function(form, pdfDoc, page, f, box, font, name) {
         const dd = form.createDropdown(name);
         const opts = (f.options && f.options.length) ? f.options : ["Option 1"];
         try { dd.addOptions(opts); } catch (_) { /* ignore */ }
-        addWithFallback(dd, (b) => dd.addToPage(page, b));
+        addWithFallback(dd, (b) => dd.addToPage(page, window.acroWidgetBoxOptions(b)));
         try {
             if (f.defaultValue && opts.includes(f.defaultValue)) dd.select(f.defaultValue);
             else if (opts[0]) dd.select(opts[0]);
         } catch (_) { /* ignore */ }
+        window.applyPdfTextFieldLayout(dd, f);
         if (font) {
             try { dd.updateAppearances(font); } catch (_) { /* ignore */ }
         }
@@ -1118,9 +1298,8 @@ window.embedOneFormField = function(form, pdfDoc, page, f, box, font, name) {
     try {
         if (f.multiline || type === "multiline") tf.enableMultiline();
     } catch (_) { /* ignore */ }
-    addWithFallback(tf, (b) => tf.addToPage(page, {
-        x: b.x, y: b.y, width: b.width, height: b.height
-    }));
+    addWithFallback(tf, (b) => tf.addToPage(page, window.acroWidgetBoxOptions(b)));
+    window.applyPdfTextFieldLayout(tf, f);
     try { tf.setText(f.defaultValue != null ? String(f.defaultValue) : ""); } catch (_) { /* ignore */ }
     if (font) {
         try { tf.updateAppearances(font); } catch (_) { /* ignore */ }
@@ -1389,6 +1568,40 @@ window.embedAllFormFields = async function(pdfDoc, wrappers, font, precollectedJ
         return name;
     };
 
+    const listWrappers = wrappers && wrappers.length != null ? Array.from(wrappers) : [];
+    const pageBoxOpts = (page, pageIndex) => {
+        let pdfW = 612;
+        let pdfH = 792;
+        let rotation = 0;
+        try {
+            const sz = page.getSize();
+            pdfW = sz.width;
+            pdfH = sz.height;
+        } catch (_) { /* defaults */ }
+        try {
+            rotation = page.getRotation ? page.getRotation().angle : 0;
+        } catch (_) { rotation = 0; }
+        const w = listWrappers[pageIndex];
+        let visualW = pdfW;
+        let visualH = pdfH;
+        let viewBox = null;
+        if (w && w.dataset) {
+            const bw = parseFloat(w.dataset.baseWidth);
+            const bh = parseFloat(w.dataset.baseHeight);
+            if (Number.isFinite(bw) && bw > 0) visualW = bw;
+            if (Number.isFinite(bh) && bh > 0) visualH = bh;
+            if (w.dataset.pageRotate != null && w.dataset.pageRotate !== "") {
+                const pr = parseInt(w.dataset.pageRotate, 10);
+                if (Number.isFinite(pr)) rotation = pr;
+            }
+            if (w.dataset.viewBox) {
+                const parts = String(w.dataset.viewBox).split(",").map(parseFloat);
+                if (parts.length >= 4 && parts.every((n) => Number.isFinite(n))) viewBox = parts;
+            }
+        }
+        return { pdfW, pdfH, rotation, visualW, visualH, viewBox };
+    };
+
     // Radios first (shared group names across options)
     for (const job of pageJobs) {
         const page = pages[job.pageIndex];
@@ -1396,13 +1609,7 @@ window.embedAllFormFields = async function(pdfDoc, wrappers, font, precollectedJ
         if (typeof window.ensurePdfPageAnnotsArray === "function") {
             window.ensurePdfPageAnnotsArray(pdfDoc, page);
         }
-        let pdfW = 612;
-        let pdfH = 792;
-        try {
-            const sz = page.getSize();
-            pdfW = sz.width;
-            pdfH = sz.height;
-        } catch (_) { /* defaults */ }
+        const { pdfW, pdfH, rotation, visualW, visualH, viewBox } = pageBoxOpts(page, job.pageIndex);
         for (const f of job.fields) {
             if (f.fieldType !== "radio") continue;
             const srcKey = window.sanitizeFormFieldName(f.fieldName);
@@ -1421,22 +1628,23 @@ window.embedAllFormFields = async function(pdfDoc, wrappers, font, precollectedJ
             const group = radioGroups.get(groupName);
             if (!group) continue;
             const optVal = window.sanitizeFormFieldName(f.optionValue || ("opt_" + (count + 1)));
-            const box = window.cssBoxToPdfBox(f, pdfW, pdfH);
+            const box = window.cssBoxToPdfBox(f, pdfW, pdfH, { rotation, visualW, visualH, viewBox });
             try {
                 if (typeof window.ensurePdfPageAnnotsArray === "function") {
                     window.ensurePdfPageAnnotsArray(pdfDoc, page);
                 }
+                const placed = window.acroWidgetBoxOptions(box);
                 try {
-                    group.addOptionToPage(optVal, page, box);
+                    group.addOptionToPage(optVal, page, placed);
                 } catch (e1) {
                     if (typeof window.ensurePdfPageAnnotsArray === "function") {
                         window.ensurePdfPageAnnotsArray(pdfDoc, page);
                     }
                     // Retry original box after Annots repair, then geometry fallback
                     try {
-                        group.addOptionToPage(optVal, page, box);
+                        group.addOptionToPage(optVal, page, placed);
                     } catch (e2) {
-                        const fallback = { x: 36, y: 36, width: 18, height: 18 };
+                        const fallback = window.acroWidgetBoxOptions({ x: 36, y: 36, width: 18, height: 18 });
                         console.warn("[embedAllFormFields] radio addOption retry", e2 && e2.message);
                         group.addOptionToPage(optVal, page, fallback);
                     }
@@ -1464,20 +1672,12 @@ window.embedAllFormFields = async function(pdfDoc, wrappers, font, precollectedJ
         if (typeof window.ensurePdfPageAnnotsArray === "function") {
             window.ensurePdfPageAnnotsArray(pdfDoc, page);
         }
-        let pdfW = 612;
-        let pdfH = 792;
-        try {
-            const sz = page.getSize();
-            pdfW = sz.width;
-            pdfH = sz.height;
-        } catch (e) {
-            console.warn("[embedAllFormFields] getSize failed, using letter defaults", e);
-        }
+        const { pdfW, pdfH, rotation, visualW, visualH, viewBox } = pageBoxOpts(page, job.pageIndex);
 
         for (const f of job.fields) {
             if (f.fieldType === "radio") continue;
             const name = uniqueName(f.fieldName);
-            const box = window.cssBoxToPdfBox(f, pdfW, pdfH);
+            const box = window.cssBoxToPdfBox(f, pdfW, pdfH, { rotation, visualW, visualH, viewBox });
             try {
                 window.embedOneFormField(form, pdfDoc, page, f, box, font, name);
                 count++;
@@ -1545,7 +1745,8 @@ window.embedAllFormFields = async function(pdfDoc, wrappers, font, precollectedJ
 /** @deprecated per-page helper — prefer embedAllFormFields */
 window.embedFormFieldsOnPage = async function(pdfDoc, page, container, font) {
     // Minimal compatibility: wrap single page
-    const fakeWrapper = { querySelector: () => container };
+    const fakeWrapper = (container && container.closest && container.closest(".pageWrapper"))
+        || { querySelector: () => container, querySelectorAll: (sel) => container ? container.querySelectorAll(sel) : [] };
     // Need page index match — not reliable alone; callers should use embedAllFormFields
     const form = pdfDoc.getForm();
     const fields = window.serializeFormFieldsFromContainer(container);

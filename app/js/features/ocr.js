@@ -322,16 +322,27 @@ window.embedOcrSpansOnPdfPage = function(page, container, wrapper, font) {
     const visualW = parseFloat(wrapper && wrapper.dataset.baseWidth) || pdfW;
     const visualH = parseFloat(wrapper && wrapper.dataset.baseHeight) || pdfH;
     let rotation = 0;
-    try {
-        rotation = page.getRotation ? page.getRotation().angle : 0;
-    } catch (_) { rotation = 0; }
-    if (!rotation && wrapper && wrapper.dataset.pageRotate) {
-        rotation = parseInt(wrapper.dataset.pageRotate, 10) || 0;
+    if (wrapper && wrapper.dataset && wrapper.dataset.pageRotate != null && wrapper.dataset.pageRotate !== "") {
+        const pr = parseInt(wrapper.dataset.pageRotate, 10);
+        if (Number.isFinite(pr)) rotation = pr;
+    }
+    if (!rotation) {
+        try {
+            rotation = page.getRotation ? page.getRotation().angle : 0;
+        } catch (_) { rotation = 0; }
+    }
+
+    let viewBox = null;
+    if (wrapper && wrapper.dataset && wrapper.dataset.viewBox) {
+        const parts = String(wrapper.dataset.viewBox).split(",").map(parseFloat);
+        if (parts.length >= 4 && parts.every((n) => Number.isFinite(n))) viewBox = parts;
     }
 
     const mapPt = (xCss, yCss) => {
         if (typeof window.visualCssPointToPdfMedia === "function") {
-            return window.visualCssPointToPdfMedia(xCss, yCss, visualW, visualH, pdfW, pdfH, rotation);
+            return window.visualCssPointToPdfMedia(
+                xCss, yCss, visualW, visualH, pdfW, pdfH, rotation, viewBox
+            );
         }
         return { x: xCss, y: pdfH - yCss };
     };

@@ -1229,6 +1229,108 @@ window.stripAcroFormFieldsFromPdfDoc = function(pdfDoc, opts) {
     return result.fields + result.widgets;
 };
 
+/**
+ * PDF.js PageViewport transform (app/lib/pdfjs/pdf.local.js).
+ * Maps PDF user space → CSS. viewBox is page.view (CropBox ∩ MediaBox).
+ */
+window.buildPdfJsViewportTransform = function(viewBox, rotation, scale) {
+    const vb = viewBox;
+    const sc = scale > 0 ? scale : 1;
+    let rot = ((Number(rotation) || 0) % 360 + 360) % 360;
+    rot = (Math.round(rot / 90) * 90) % 360;
+    const centerX = (vb[2] + vb[0]) / 2;
+    const centerY = (vb[3] + vb[1]) / 2;
+    let rotateA, rotateB, rotateC, rotateD;
+    switch (rot) {
+        case 180: rotateA = -1; rotateB = 0; rotateC = 0; rotateD = 1; break;
+        case 90: rotateA = 0; rotateB = 1; rotateC = 1; rotateD = 0; break;
+        case 270: rotateA = 0; rotateB = -1; rotateC = -1; rotateD = 0; break;
+        default: rotateA = 1; rotateB = 0; rotateC = 0; rotateD = -1; break;
+    }
+    let offsetCanvasX, offsetCanvasY;
+    if (rotateA === 0) {
+        offsetCanvasX = Math.abs(centerY - vb[1]) * sc;
+        offsetCanvasY = Math.abs(centerX - vb[0]) * sc;
+    } else {
+        offsetCanvasX = Math.abs(centerX - vb[0]) * sc;
+        offsetCanvasY = Math.abs(centerY - vb[1]) * sc;
+    }
+    return [
+        rotateA * sc,
+        rotateB * sc,
+        rotateC * sc,
+        rotateD * sc,
+        offsetCanvasX - rotateA * sc * centerX - rotateC * sc * centerY,
+        offsetCanvasY - rotateB * sc * centerX - rotateD * sc * centerY
+    ];
+};
+
+/** Inverse of buildPdfJsViewportTransform. CSS top-left → PDF user space. */
+window.invertPdfViewportPoint = function(transform, vx, vy) {
+    const a = transform[0], b = transform[1], c = transform[2];
+    const d = transform[3], e = transform[4], f = transform[5];
+    const det = a * d - b * c;
+    if (!det) return { x: Number(vx) || 0, y: Number(vy) || 0 };
+    const x0 = (Number(vx) || 0) - e;
+    const y0 = (Number(vy) || 0) - f;
+    return {
+        x: (d * x0 - c * y0) / det,
+        y: (-b * x0 + a * y0) / det
+    };
+};
+
+/**
+ * Unrotated user-space view rectangle the CSS page was drawn from.
+ * Prefer the stored PDF.js page.view. pdf-lib getSize() swaps axes when
+ * /Rotate is 90 or 270 and drops a non-zero origin, so it is not the view.
+ */
+window.pageViewBoxForCss = function(opts) {
+    const options = opts && typeof opts === "object" ? opts : {};
+    const raw = options.viewBox;
+    if (raw && raw.length >= 4) {
+        const box = [Number(raw[0]), Number(raw[1]), Number(raw[2]), Number(raw[3])];
+        if (box.every((n) => Number.isFinite(n)) && box[2] > box[0] && box[3] > box[1]) {
+            return box;
+        }
+    }
+    const rot = ((Number(options.rotation) || 0) % 360 + 360) % 360;
+    const visualW = Number(options.visualW) || 0;
+    const visualH = Number(options.visualH) || 0;
+    const mediaW = Number(options.mediaW) || Number(options.pdfW) || 0;
+    const mediaH = Number(options.mediaH) || Number(options.pdfH) || 0;
+    if (rot === 90 || rot === 270) {
+        const w = visualH > 1 ? visualH : (mediaH > 1 ? mediaH : 792);
+        const h = visualW > 1 ? visualW : (mediaW > 1 ? mediaW : 612);
+        return [0, 0, w, h];
+    }
+    const w = visualW > 1 ? visualW : (mediaW > 1 ? mediaW : 612);
+    const h = visualH > 1 ? visualH : (mediaH > 1 ? mediaH : 792);
+    return [0, 0, w, h];
+};
+
+/**
+ * Map a point from visual CSS (top-left, y-down on the PDF.js viewport)
+ * into PDF user space (the space widget /Rect lives in).
+ * @param {number[]|undefined} [viewBox] page.view [xMin,yMin,xMax,yMax]
+ */
+window.visualCssPointToPdfMedia = function(xCss, yCss, visualW, visualH, mediaW, mediaH, pageRotate, viewBox) {
+    const view = window.pageViewBoxForCss({
+        viewBox,
+        rotation: pageRotate,
+        visualW,
+        visualH,
+        mediaW,
+        mediaH
+    });
+    const rot = ((Number(pageRotate) || 0) % 360 + 360) % 360;
+    const swap = rot === 90 || rot === 270;
+    const rawW = swap ? (view[3] - view[1]) : (view[2] - view[0]);
+    const vw = Number(visualW) || 0;
+    const scale = (vw > 1 && rawW > 1) ? (vw / rawW) : 1;
+    const transform = window.buildPdfJsViewportTransform(view, rot, scale);
+    return window.invertPdfViewportPoint(transform, xCss, yCss);
+};
+
 // === Export to PDF ===
 // exportScaleOrOpts: number (legacy) or { exportScale, password }
 window.exportPdf = async function(exportScaleOrOpts = 2) {

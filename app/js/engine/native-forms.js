@@ -725,7 +725,12 @@ window.collectImportableNativeFields = async function(pdf) {
                 options,
                 optionValue,
                 readOnly: !!ann.readOnly,
-                nativeId: ann.id != null ? String(ann.id) : null
+                nativeId: ann.id != null ? String(ann.id) : null,
+                pdfRect: (ann.rect && ann.rect.length >= 4) ? ann.rect.slice(0, 4) : null,
+                textAlign: (ann.textAlignment === 0 || ann.textAlignment === 1 || ann.textAlignment === 2)
+                    ? ann.textAlignment : null,
+                maxLen: (ann.maxLen > 0) ? ann.maxLen : null,
+                comb: !!ann.comb
             });
         }
     }
@@ -807,7 +812,11 @@ window.importNativeFieldsAsOverlays = function(fields, opts = {}) {
             optionValue: f.optionValue,
             pushHistory: false,
             activate: false,
-            nativeId: f.nativeId
+            nativeId: f.nativeId,
+            pdfRect: f.pdfRect || null,
+            textAlign: f.textAlign,
+            maxLen: f.maxLen,
+            comb: f.comb
         });
         // Scope native hide/show to this PDF when multi-tab
         const pageFp = container.closest(".pageWrapper");
