@@ -10,7 +10,7 @@
     /** @type {Readonly<Record<string, unknown>>} */
     const GA_CONFIG = Object.freeze({
         /** Bump this when shipping script/CSS changes so clients re-fetch. */
-        version: "1.6.10-ga-port",
+        version: "1.7.1-ga-port",
 
         // === Feature flags ===
         /** Multi-document tab bar (VS Code / Acrobat style). Off = classic single canvas. */

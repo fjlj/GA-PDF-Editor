@@ -106,6 +106,7 @@ window.HELP_SECTIONS = [
         rows: [
             { action: "Undo", keys: "Ctrl + Z" },
             { action: "Redo", keys: ["Ctrl + Y", "Ctrl + Shift + Z"] },
+            { action: "Reopen closed tab", keys: "Ctrl + Shift + T" },
             { action: "Export project (.gapdf)", keys: "Ctrl + S" },
             { action: "Print document", keys: "Ctrl + P" }
         ]

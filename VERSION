@@ -1,11 +1,11 @@
 GA PDF Editor
 ==============
 
-Version:     1.6.10
-Released:    2026-12-12
+Version:     1.7.1
+Released:    2026-12-20
 Owner:       Give Academy LLC
 
-Runtime cache-bust string (app/config.js): 1.6.10-ga-port
+Runtime cache-bust string (app/config.js): 1.7.1-ga-port
 
 Semantic versioning for this package:
 

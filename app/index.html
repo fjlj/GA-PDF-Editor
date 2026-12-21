@@ -6,6 +6,8 @@
 <link rel="icon" href="./assets/icons/favicon.ico" sizes="any">
 <link rel="icon" type="image/png" sizes="192x192" href="./assets/icons/GAPDF-Edit_PRO192.png">
 <link rel="apple-touch-icon" sizes="512x512" href="./assets/icons/GAPDF-Edit_PRO512.png">
+<link rel="stylesheet" href="./assets/css/fonts.css" data-ga-static-css="fonts">
+<link rel="stylesheet" href="./assets/css/style.css" data-ga-static-css="style">
 <!--
   Lightweight loader (no bundler):
   1) config.js loads first with a unique timestamp query so MemoryCache/HTTP cache
@@ -60,9 +62,14 @@
             return el;
         }
 
-        // Styles (cache-busted) — live under assets/css/
-        injectLink("stylesheet", "./assets/css/fonts.css");
-        injectLink("stylesheet", "./assets/css/style.css");
+        // Styles (cache-busted if updated) — live under assets/css/
+        var isUpdatedReload = /[?&]updated=/.test(window.location.search || "");
+        var staticFonts = document.querySelector('link[data-ga-static-css="fonts"]');
+        var staticStyle = document.querySelector('link[data-ga-static-css="style"]');
+        if (!staticFonts) injectLink("stylesheet", "./assets/css/fonts.css");
+        else if (isUpdatedReload) staticFonts.href = withV("./assets/css/fonts.css");
+        if (!staticStyle) injectLink("stylesheet", "./assets/css/style.css");
+        else if (isUpdatedReload) staticStyle.href = withV("./assets/css/style.css");
 
         if (isFile) {
             // file://: no SW/manifest; PDF.js fake worker as plain script
@@ -81,11 +88,6 @@
         scripts = scripts.concat([
             "./lib/pdfjs/pdf.local.js",
             "./lib/pdf-lib/pdf-lib.min.js",
-            "./lib/qpdf/qpdf.js",
-            "./lib/tesseract/tesseract.min.js",
-            "./lib/html2canvas/html2canvas.min.js",
-            "./lib/jszip/jszip.min.js",
-            "./lib/docx-preview/docx-preview.min.js",
 
             "./js/core/state.js",
             "./js/core/idb.js",
@@ -132,6 +134,7 @@
             "./js/features/excel-import.js",
             "./js/features/pdf-optimize.js",
 
+            "./js/ui/tab-drag.js",
             "./js/core/workspace.js",
             "./js/core/host-bridge.js"
         ]);
@@ -140,10 +143,21 @@
 
         // Wait for <body> (and #viewer, etc.) before classic scripts that query the DOM
         function startAppScripts() {
-            scripts.reduce(function (chain, src) {
-                return chain.then(function () { return loadScript(withV(src)); });
-            }, Promise.resolve()).then(function () {
+            Promise.all(scripts.map(function (src) {
+                return loadScript(withV(src));
+            })).then(function () {
                 window.dispatchEvent(new CustomEvent("ga-scripts-loaded"));
+                setTimeout(function () {
+                    [
+                        "./lib/qpdf/qpdf.js",
+                        "./lib/tesseract/tesseract.min.js",
+                        "./lib/html2canvas/html2canvas.min.js",
+                        "./lib/jszip/jszip.min.js",
+                        "./lib/docx-preview/docx-preview.min.js"
+                    ].forEach(function (src) {
+                        loadScript(withV(src)).catch(function () {});
+                    });
+                }, 0);
                 if (window.GaWorkspace && typeof window.GaWorkspace.bootstrap === "function") {
                     return window.GaWorkspace.bootstrap();
                 }

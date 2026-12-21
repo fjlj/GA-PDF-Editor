@@ -85,6 +85,7 @@ APP.DOM.toolModeSelect.addEventListener("change", (e) => {
 
 // --- Master Mouse Engine ---
 window.addEventListener('dragstart', e => {
+    if (e.target && e.target.closest && e.target.closest("#docTabBar, .doc-tab")) return;
     if (APP.currentMode === "edit" || APP.currentMode === "select" || APP.currentMode === "redact" || APP.currentMode === "highlight" || APP.currentMode === "erase") e.preventDefault();
 });
 

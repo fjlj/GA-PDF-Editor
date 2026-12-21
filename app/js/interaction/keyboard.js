@@ -68,6 +68,14 @@ window.addEventListener("keydown", e => {
         return;
     }
 
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && key === "t") {
+        e.preventDefault();
+        if (window.GaWorkspace && typeof window.GaWorkspace.reopenLastClosedTab === "function") {
+            window.GaWorkspace.reopenLastClosedTab();
+        }
+        return;
+    }
+
     // 2. ZOOM CONTROLS: Now outside the escape dungeon!
     if (!isTyping && !e.ctrlKey && !e.metaKey && !e.altKey) {
         if (key === "=" || key === "+") { 

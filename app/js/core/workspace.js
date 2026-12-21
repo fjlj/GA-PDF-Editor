@@ -29,6 +29,25 @@
     /** While true, persistSession will not overwrite the frozen prior session in IDB. */
     let sessionPersistHold = false;
 
+    const startupSearchParams = (() => {
+        try { return new URLSearchParams(global.location.search || ""); } catch (_) { return new URLSearchParams(); }
+    })();
+    const initialHandoffId = startupSearchParams.get("handoff") || null;
+    const initialRestoreWindowId = startupSearchParams.get("restoreWindow") || null;
+    const roleParam = startupSearchParams.get("windowRole");
+    let isSecondaryWindow = roleParam === "detached" || roleParam === "standby" || !!initialHandoffId || !!initialRestoreWindowId;
+    if (initialHandoffId || initialRestoreWindowId || startupSearchParams.has("windowRole")) {
+        try {
+            const cleanParams = new URLSearchParams(global.location.search || "");
+            cleanParams.delete("handoff");
+            cleanParams.delete("restoreWindow");
+            cleanParams.delete("windowRole");
+            const q = cleanParams.toString();
+            const nextUrl = (global.location.pathname || "./") + (q ? "?" + q : "") + (global.location.hash || "");
+            global.history.replaceState({}, document.title, nextUrl);
+        } catch (_) { /* ignore */ }
+    }
+
     function withTimeout(promise, ms, fallbackValue) {
         let timer = null;
         return Promise.race([
@@ -185,11 +204,23 @@
                 return;
             }
             const timer = setTimeout(finish, budget);
-            startupOpenWaiters.push(() => {
+            startupOpenWaiters.push((immediate) => {
                 clearTimeout(timer);
+                if (immediate) {
+                    finish();
+                    return;
+                }
                 // Give the open a moment to claim the empty tab before restore
                 setTimeout(finish, 80);
             });
+        });
+    }
+
+    function signalNoStartupOpens() {
+        const waiters = startupOpenWaiters.slice();
+        startupOpenWaiters = [];
+        waiters.forEach((w) => {
+            try { w(true); } catch (_) { /* ignore */ }
         });
     }
 
@@ -286,6 +317,7 @@
             doc.currentMode = global.APP.currentMode || "select";
         }
         doc.dirty = isDocDirty(doc);
+        syncLiveWindowSnapshot();
     }
 
     function isDocDirty(doc) {
@@ -591,14 +623,23 @@
         const focusId = wasActive ? neighborDocId(id, orderedIds) : null;
 
         // Drop page DOM + buffers tied only to this viewer
+        const keepBytesForReopen = !opts.isTransfer
+            && (pageCountIn(doc.viewer) > 0 || doc.fileHandle)
+            && !isSpareShell(doc);
+        if (keepBytesForReopen) {
+            recordClosedTabSync(doc);
+        }
         if (doc.viewer && doc.viewer.parentNode) {
             if (doc.viewer.id && global.GaProcessor && typeof global.GaProcessor.clearPreservedNodesForParent === "function") {
                 global.GaProcessor.clearPreservedNodesForParent(doc.viewer.id);
             }
             doc.viewer.parentNode.removeChild(doc.viewer);
         }
-        forgetDocBytes(id);
+        if (!keepBytesForReopen) {
+            forgetDocBytes(id);
+        }
         docs.delete(id);
+        syncLiveWindowSnapshot();
 
         if (wasActive) {
             activeId = null;
@@ -746,13 +787,20 @@
         docs.forEach((doc) => {
             if (!isTabVisible(doc)) return;
 
-            const tab = document.createElement("button");
-            tab.type = "button";
+            const tab = document.createElement("div");
             tab.className = "doc-tab" + (doc.id === activeId ? " is-active" : "");
             tab.setAttribute("role", "tab");
             tab.setAttribute("aria-selected", doc.id === activeId ? "true" : "false");
+            tab.tabIndex = 0;
             tab.dataset.docId = doc.id;
             tab.title = doc.sourcePath || doc.title;
+            tab.draggable = true;
+            tab.addEventListener("keydown", (e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    activateDocument(doc.id);
+                }
+            });
 
             const label = document.createElement("span");
             label.className = "doc-tab-label";
@@ -779,6 +827,9 @@
                     closeDocument(doc.id);
                 }
             });
+            if (global.GaTabDrag && typeof global.GaTabDrag.bindTabElement === "function") {
+                global.GaTabDrag.bindTabElement(tab, doc);
+            }
             bar.appendChild(tab);
         });
 
@@ -793,6 +844,183 @@
             createDocument({ title: "Untitled", activate: true, spare: false });
         });
         bar.appendChild(add);
+
+        if (global.GaTabDrag && typeof global.GaTabDrag.bindTabBar === "function") {
+            global.GaTabDrag.bindTabBar(bar);
+        }
+        syncLiveWindowSnapshot();
+    }
+
+    function getVisibleDocs() {
+        const list = [];
+        docs.forEach((doc) => {
+            if (isTabVisible(doc)) list.push(doc);
+        });
+        return list;
+    }
+
+    /**
+     * Move a visible tab to `targetVisibleIndex` (0..visibleDocs.length).
+     * Rebuilds `docs` insertion order cleanly without mutating DOM panes.
+     */
+    function reorderDocument(docId, targetVisibleIndex) {
+        if (!docId || !docs.has(docId)) return false;
+        const all = Array.from(docs.entries());
+        const visibleIds = all.filter(([, d]) => isTabVisible(d)).map(([id]) => id);
+        const oldIdx = visibleIds.indexOf(docId);
+        if (oldIdx < 0) return false;
+
+        let clamped = Math.max(0, Math.min(Number(targetVisibleIndex) || 0, visibleIds.length));
+        if (oldIdx < clamped) clamped -= 1;
+        if (clamped === oldIdx) return false;
+
+        const nextVisibleIds = visibleIds.filter((id) => id !== docId);
+        nextVisibleIds.splice(clamped, 0, docId);
+
+        const hiddenEntries = all.filter(([, d]) => !isTabVisible(d));
+        docs.clear();
+        hiddenEntries.forEach(([id, d]) => docs.set(id, d));
+        nextVisibleIds.forEach((id) => {
+            const entry = all.find(([eid]) => eid === id);
+            if (entry) docs.set(entry[0], entry[1]);
+        });
+
+        renderTabBar();
+        schedulePersist();
+        return true;
+    }
+
+    function handoffKeyFor(handoffId) {
+        return "tab-handoff:" + handoffId;
+    }
+
+    /**
+     * Snapshot a document tab into IndexedDB so another window (desktop WebView2
+     * or web popup) can import it losslessly.
+     */
+    async function serializeDocForHandoff(docId) {
+        const doc = docs.get(docId);
+        if (!doc) throw new Error("Document not found.");
+        if (docId === activeId) {
+            stashActive();
+        }
+
+        const handoffId = `h_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+        const baseMeta = {
+            v: 1,
+            createdAt: Date.now(),
+            title: doc.title || "Untitled",
+            pdfName: doc.pdfName || doc.title || "Untitled",
+            sourcePath: doc.sourcePath || null,
+            fileHandle: doc.fileHandle || null,
+            zoom: doc.zoom || defaultZoom(),
+            scrollTop: doc.scrollTop || 0,
+            workspaceMode: doc.workspaceMode || "editor",
+            currentMode: doc.currentMode || "select",
+            dirty: isDocDirty(doc)
+        };
+
+        let payload;
+        if (pageCountIn(doc.viewer) === 0) {
+            payload = Object.assign({ kind: "empty", bytes: null }, baseMeta);
+        } else {
+            let ab = null;
+            const hasOverlays = !!(doc.viewer && doc.viewer.querySelector(".overlayImg, .textOverlay, .shapeOverlay, .formFieldOverlay"));
+            if (!baseMeta.dirty && !hasOverlays && doc.blobKey && global.GaIdb) {
+                try {
+                    const cached = await global.GaIdb.sessionStore().get(doc.blobKey);
+                    if (cached instanceof ArrayBuffer && cached.byteLength > 0) {
+                        ab = cached;
+                    }
+                } catch (_) { /* fall back to buildProjectPackageBytes */ }
+            }
+
+            if (!ab) {
+                if (typeof global.buildProjectPackageBytes !== "function") {
+                    throw new Error("Project serializer is not available.");
+                }
+                const bytes = await global.buildProjectPackageBytes(doc.viewer, {
+                    pdfName: baseMeta.pdfName,
+                    logSaveAudit: false,
+                    onProgress: typeof global.showLoading === "function" ? global.showLoading : undefined
+                });
+                ab = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+            }
+
+            payload = Object.assign({ kind: "project", bytes: ab }, baseMeta);
+        }
+
+        if (!global.GaIdb) throw new Error("IndexedDB is unavailable.");
+        await global.GaIdb.sessionStore().set(handoffKeyFor(handoffId), payload);
+        return { handoffId, meta: baseMeta };
+    }
+
+    /**
+     * Import a handoff tab snapshot from IndexedDB into this window.
+     */
+    async function importHandoffTab(handoffId, opts = {}) {
+        if (!handoffId || !global.GaIdb) return { ok: false, error: "Missing handoffId." };
+        const store = global.GaIdb.sessionStore();
+        const key = handoffKeyFor(handoffId);
+        let payload = null;
+        try {
+            payload = await store.get(key);
+        } finally {
+            try { await store.del(key); } catch (_) { /* ignore */ }
+        }
+        if (!payload || typeof payload !== "object") {
+            return { ok: false, error: "Handoff payload not found." };
+        }
+
+        return runSerialized(async () => {
+            const curActive = activeDoc();
+            const canReuseEmpty = opts.replaceEmptySingle !== false
+                && docs.size <= 1
+                && curActive
+                && isEmptyShell(curActive);
+
+            const doc = canReuseEmpty
+                ? curActive
+                : createDocument({
+                    title: payload.title || "Untitled",
+                    fileHandle: payload.fileHandle || null,
+                    sourcePath: payload.sourcePath || null,
+                    activate: false,
+                    spare: false
+                });
+
+            doc.spare = false;
+            doc.zoom = Number.isFinite(Number(payload.zoom)) ? Number(payload.zoom) : defaultZoom();
+            doc.scrollTop = Number.isFinite(Number(payload.scrollTop)) ? Number(payload.scrollTop) : 0;
+            doc.workspaceMode = payload.workspaceMode || "editor";
+            doc.currentMode = payload.currentMode || "select";
+
+            if (payload.kind === "project" && payload.bytes && typeof global.renderPDF === "function") {
+                await global.renderPDF(payload.bytes, false, { viewer: doc.viewer });
+                await rememberDocBytes(payload.bytes, doc);
+            }
+
+            setDocTitle(doc, payload.pdfName || payload.title || "Untitled", payload.fileHandle || null, payload.sourcePath || undefined);
+            if (payload.dirty) {
+                doc.dirty = true;
+                doc.savePoint = -1;
+            } else {
+                doc.dirty = false;
+                doc.savePoint = (doc.undoStack && doc.undoStack.length) || 0;
+            }
+
+            if (Number.isFinite(opts.insertIndex)) {
+                reorderDocument(doc.id, opts.insertIndex);
+            }
+            if (opts.activate !== false) {
+                if (activeId && activeId !== doc.id) stashActive();
+                applyDoc(doc);
+            } else {
+                renderTabBar();
+                schedulePersist();
+            }
+            return { ok: true, docId: doc.id };
+        }, { maxWaitMs: 3000 });
     }
 
     // --- Session persistence ---
@@ -838,10 +1066,267 @@
             // Copy so later mutations to source buffers don't corrupt IDB write mid-flight
             await store.set(key, ab.slice(0));
             d.blobKey = key;
+            syncLiveWindowSnapshot();
             schedulePersist();
         } catch (e) {
             console.warn("[workspace] rememberDocBytes failed", e);
         }
+    }
+
+    const CLOSED_TABS_LS_KEY = "ga-closed-tabs-v1";
+    const LIVE_WINDOW_LS_PREFIX = "ga-live-window:";
+    const RESTORE_WINDOW_LS_PREFIX = "ga-restore-window:";
+    const MAX_CLOSED_TABS = 15;
+
+    function getWindowKeyId() {
+        return (global.GaTabDrag && typeof global.GaTabDrag.getWindowId === "function"
+            && global.GaTabDrag.getWindowId()) || "win_default";
+    }
+
+    function snapshotDocForHistory(d) {
+        if (!d) return null;
+        return {
+            id: d.id,
+            title: d.title || "Untitled",
+            pdfName: d.pdfName || d.title || "Untitled",
+            zoom: d.zoom || defaultZoom(),
+            fileHandle: d.fileHandle || null,
+            blobKey: d.blobKey || (pageCountIn(d.viewer) > 0 ? blobKeyFor(d.id) : null),
+            hasContent: pageCountIn(d.viewer) > 0,
+            sourcePath: d.sourcePath || null,
+            sourceWindowId: getWindowKeyId(),
+            closedAt: Date.now()
+        };
+    }
+
+    function syncLiveWindowSnapshot(overrideWindowId) {
+        if (!sessionOn() || typeof global.localStorage === "undefined") return;
+        const winId = overrideWindowId || getWindowKeyId();
+        const key = LIVE_WINDOW_LS_PREFIX + winId;
+        try {
+            const snaps = [];
+            docs.forEach((d) => {
+                if (d && (pageCountIn(d.viewer) > 0 || d.fileHandle) && !isSpareShell(d)) {
+                    const s = snapshotDocForHistory(d);
+                    if (s) snaps.push(s);
+                }
+            });
+            if (snaps.length === 0) {
+                global.localStorage.removeItem(key);
+            } else {
+                global.localStorage.setItem(key, JSON.stringify(snaps));
+            }
+        } catch (_) { /* ignore storage quota/security errors */ }
+    }
+
+    function migrateWindowSnapshotKey(oldId, newId) {
+        if (!oldId || !newId || oldId === newId || typeof global.localStorage === "undefined") return;
+        try {
+            global.localStorage.removeItem(LIVE_WINDOW_LS_PREFIX + oldId);
+        } catch (_) { /* ignore */ }
+        syncLiveWindowSnapshot(newId);
+    }
+
+    function readClosedHistoryList() {
+        if (typeof global.localStorage === "undefined") return [];
+        try {
+            const raw = global.localStorage.getItem(CLOSED_TABS_LS_KEY);
+            if (!raw) return [];
+            const parsed = JSON.parse(raw);
+            return Array.isArray(parsed) ? parsed : [];
+        } catch (_) {
+            return [];
+        }
+    }
+
+    function writeClosedHistoryList(list) {
+        if (typeof global.localStorage === "undefined") return;
+        try {
+            if (!list || list.length === 0) {
+                global.localStorage.removeItem(CLOSED_TABS_LS_KEY);
+            } else {
+                global.localStorage.setItem(CLOSED_TABS_LS_KEY, JSON.stringify(list));
+            }
+        } catch (_) { /* ignore */ }
+    }
+
+    function pushClosedHistoryEntry(entry) {
+        if (!sessionOn() || !entry) return;
+        const list = readClosedHistoryList();
+        list.push(entry);
+        while (list.length > MAX_CLOSED_TABS) {
+            const evicted = list.shift();
+            if (!evicted) continue;
+            const evictedTabs = evicted.kind === "window" && Array.isArray(evicted.tabs)
+                ? evicted.tabs
+                : (evicted.tab ? [evicted.tab] : [evicted]);
+            evictedTabs.forEach((t) => {
+                if (t && t.id) forgetDocBytes(t.id).catch(() => {});
+            });
+        }
+        writeClosedHistoryList(list);
+    }
+
+    function promoteToPrimaryWindow() {
+        if (!isSecondaryWindow) return;
+        isSecondaryWindow = false;
+        schedulePersist();
+    }
+
+    function recordClosedTabSync(doc) {
+        if (!sessionOn() || !doc) return;
+        if (!(pageCountIn(doc.viewer) > 0 || doc.fileHandle) || isSpareShell(doc)) return;
+        const snap = snapshotDocForHistory(doc);
+        if (!snap) return;
+        pushClosedHistoryEntry({ kind: "tab", tab: snap, closedAt: Date.now() });
+    }
+
+    function archiveClosedPeerWindow(closedWindowId) {
+        if (!sessionOn() || !closedWindowId || typeof global.localStorage === "undefined") return;
+        const key = LIVE_WINDOW_LS_PREFIX + closedWindowId;
+        let tabs = [];
+        try {
+            const raw = global.localStorage.getItem(key);
+            global.localStorage.removeItem(key);
+            if (raw) {
+                const parsed = JSON.parse(raw);
+                if (Array.isArray(parsed)) tabs = parsed.filter(Boolean);
+            }
+        } catch (_) {
+            tabs = [];
+        }
+        if (tabs.length === 0) return;
+        pushClosedHistoryEntry({ kind: "window", tabs, closedAt: Date.now() });
+    }
+
+    async function hasClosedTabs() {
+        if (!sessionOn()) return false;
+        return readClosedHistoryList().length > 0;
+    }
+
+    async function restoreTabFromMeta(tabMeta) {
+        if (!tabMeta || !global.GaIdb) return false;
+        let arrayBuffer = null;
+        if (tabMeta.blobKey) {
+            try {
+                const cached = await global.GaIdb.sessionStore().get(tabMeta.blobKey);
+                if (cached instanceof ArrayBuffer && cached.byteLength > 0) {
+                    arrayBuffer = cached;
+                }
+            } catch (_) { /* fall back to handle */ }
+        }
+        if (!arrayBuffer && tabMeta.fileHandle && typeof tabMeta.fileHandle.getFile === "function") {
+            try {
+                const perm = typeof tabMeta.fileHandle.requestPermission === "function"
+                    ? await tabMeta.fileHandle.requestPermission({ mode: "read" })
+                    : "granted";
+                if (perm === "granted") {
+                    const file = await tabMeta.fileHandle.getFile();
+                    arrayBuffer = await file.arrayBuffer();
+                }
+            } catch (_) { /* ignore */ }
+        }
+        if (!arrayBuffer) return false;
+
+        return runSerialized(async () => {
+            const cur = activeDoc();
+            const canReuseEmpty = docs.size <= 1 && cur && isEmptyShell(cur);
+            const doc = canReuseEmpty
+                ? cur
+                : createDocument({
+                    title: tabMeta.title || "Untitled",
+                    fileHandle: tabMeta.fileHandle || null,
+                    sourcePath: tabMeta.sourcePath || null,
+                    activate: true,
+                    spare: false
+                });
+            doc.spare = false;
+            doc.zoom = Number.isFinite(Number(tabMeta.zoom)) ? Number(tabMeta.zoom) : defaultZoom();
+            if (typeof global.renderPDF === "function") {
+                await global.renderPDF(arrayBuffer, false, { viewer: doc.viewer });
+            }
+            setDocTitle(doc, tabMeta.pdfName || tabMeta.title || "Untitled", tabMeta.fileHandle || null, tabMeta.sourcePath || undefined);
+            await rememberDocBytes(arrayBuffer, doc);
+            if (tabMeta.blobKey && tabMeta.blobKey !== doc.blobKey) {
+                try { await global.GaIdb.sessionStore().del(tabMeta.blobKey); } catch (_) { /* ignore */ }
+            }
+            applyDoc(doc);
+            return true;
+        }, { maxWaitMs: 3000 });
+    }
+
+    async function restoreClosedWindowPayload(restoreId) {
+        if (!restoreId || typeof global.localStorage === "undefined") return false;
+        const key = RESTORE_WINDOW_LS_PREFIX + restoreId;
+        let tabs = [];
+        try {
+            const raw = global.localStorage.getItem(key);
+            global.localStorage.removeItem(key);
+            if (raw) {
+                const parsed = JSON.parse(raw);
+                if (Array.isArray(parsed)) tabs = parsed.filter(Boolean);
+            }
+        } catch (_) {
+            tabs = [];
+        }
+        let restoredAny = false;
+        for (const tabMeta of tabs) {
+            if (await restoreTabFromMeta(tabMeta)) restoredAny = true;
+        }
+        return restoredAny;
+    }
+
+    async function reopenLastClosedTab() {
+        if (!sessionOn() || !global.GaIdb) return false;
+        const list = readClosedHistoryList();
+        if (list.length === 0) return false;
+        const entry = list.pop();
+        writeClosedHistoryList(list);
+        if (!entry) return false;
+
+        if (entry.kind === "window" && Array.isArray(entry.tabs) && entry.tabs.length > 0) {
+            if (typeof global.gaHostSupportsMultiWindowTabs === "function"
+                && global.gaHostSupportsMultiWindowTabs()
+                && typeof global.reopenClosedWindowViaHost === "function"
+                && typeof global.localStorage !== "undefined") {
+                const restoreId = "rw_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 7);
+                try {
+                    global.localStorage.setItem(RESTORE_WINDOW_LS_PREFIX + restoreId, JSON.stringify(entry.tabs));
+                    const hostRes = await global.reopenClosedWindowViaHost({
+                        restoreId,
+                        width: global.outerWidth,
+                        height: global.outerHeight
+                    });
+                    if (hostRes && hostRes.ok) {
+                        return true;
+                    }
+                    global.localStorage.removeItem(RESTORE_WINDOW_LS_PREFIX + restoreId);
+                } catch (_) { /* fall back to restoring in current window */ }
+            }
+
+            let restoredAny = false;
+            for (const tabMeta of entry.tabs) {
+                if (await restoreTabFromMeta(tabMeta)) restoredAny = true;
+            }
+            if (!restoredAny && typeof global.customAlert === "function") {
+                global.customAlert("Could not reopen the closed window (cached PDF bytes are no longer available).", "📄 Reopen Closed Tab");
+            }
+            return restoredAny;
+        }
+
+        const tabMeta = entry.tab || entry;
+        const myWinId = getWindowKeyId();
+        if (tabMeta && tabMeta.sourceWindowId && tabMeta.sourceWindowId !== myWinId
+            && global.GaTabDrag && typeof global.GaTabDrag.reopenTabInRemoteWindow === "function") {
+            const routed = await global.GaTabDrag.reopenTabInRemoteWindow(tabMeta.sourceWindowId, tabMeta);
+            if (routed) return true;
+        }
+
+        const ok = await restoreTabFromMeta(tabMeta);
+        if (!ok && typeof global.customAlert === "function") {
+            global.customAlert("Could not reopen the closed tab (cached PDF bytes are no longer available).", "📄 Reopen Closed Tab");
+        }
+        return ok;
     }
 
     async function forgetDocBytes(docId) {
@@ -853,6 +1338,8 @@
 
     async function persistSession() {
         if (!sessionOn() || !global.GaIdb) return;
+        // Secondary/detached windows must not overwrite the primary window's saved session
+        if (isSecondaryWindow) return;
         if (sessionPersistHold) {
             // Keep prior-session metadata + blob keys intact until Restore/Dismiss
             return;
@@ -1456,7 +1943,7 @@
         // Freeze prior session *before* any startup open can schedulePersist()
         // over it. Restore must use this snapshot (blob keys stay valid in IDB).
         let priorSession = null;
-        if (tabbed() && sessionOn() && global.GaIdb) {
+        if (!isSecondaryWindow && tabbed() && sessionOn() && global.GaIdb) {
             try {
                 priorSession = cloneSessionPayload(await readSessionPayloadFromIdb());
             } catch (_) {
@@ -1468,6 +1955,28 @@
             }
         }
 
+        if (initialHandoffId) {
+            noteStartupOpen(1);
+            try {
+                const imported = await importHandoffTab(initialHandoffId, {
+                    activate: true,
+                    replaceEmptySingle: true
+                });
+                if (imported && imported.ok && global.GaTabDrag && typeof global.GaTabDrag.notifyHandoffClaimed === "function") {
+                    global.GaTabDrag.notifyHandoffClaimed(initialHandoffId);
+                }
+            } catch (err) {
+                console.warn("[workspace] initial handoff import failed", err);
+            }
+        } else if (initialRestoreWindowId) {
+            noteStartupOpen(1);
+            try {
+                await restoreClosedWindowPayload(initialRestoreWindowId);
+            } catch (err) {
+                console.warn("[workspace] initial restoreWindow failed", err);
+            }
+        }
+
         // --- Startup open window ---
         // Let the desktop shell / launchQueue deliver "open this file" *before*
         // silent session restore. Racing the two produced blank left tabs and
@@ -1476,7 +1985,7 @@
         global.dispatchEvent(new CustomEvent("ga-workspace-accepting-opens"));
 
         // Short window for shell ready → open-files; extended if an open arrives.
-        await waitForStartupOpens(350);
+        await waitForStartupOpens((initialHandoffId || initialRestoreWindowId) ? 50 : 350);
 
         // Wait for any in-flight open (serialized) to finish before restore
         await opChain.catch(() => {});
@@ -1485,10 +1994,10 @@
         const openedAtStartup = startupOpenCount > 0;
         const priorN = countRestorableTabs(priorSession);
 
-        // Session restore (tabbed + enabled only).
+        // Session restore (tabbed + enabled only, primary window only).
         // If the user launched by opening a file, do NOT silent-restore old tabs
         // under/over that open — offer a restore bar instead (using frozen payload).
-        if (tabbed() && sessionOn()) {
+        if (!isSecondaryWindow && tabbed() && sessionOn()) {
             if (openedAtStartup) {
                 if (priorN > 0) {
                     try {
@@ -1525,10 +2034,13 @@
             }
         }
 
-        // Persist on page hide
+        // Persist on page hide (primary saves live session; secondary archives closed tabs)
         window.addEventListener("pagehide", () => {
             stashActive();
-            if (sessionOn()) {
+            if (!sessionOn()) return;
+            if (isSecondaryWindow) {
+                archiveClosedPeerWindow(getWindowKeyId());
+            } else {
                 persistSession().catch(() => {});
             }
         });
@@ -1588,6 +2100,20 @@
         applyConfigToChrome,
         stashActive,
         noteStartupOpen,
+        signalNoStartupOpens,
+        getVisibleDocs,
+        reorderDocument,
+        serializeDocForHandoff,
+        importHandoffTab,
+        isSecondaryWindow: () => isSecondaryWindow,
+        promoteToPrimaryWindow,
+        archiveClosedPeerWindow,
+        syncLiveWindowSnapshot,
+        migrateWindowSnapshotKey,
+        restoreTabFromMeta,
+        restoreClosedWindowPayload,
+        reopenLastClosedTab,
+        hasClosedTabs,
         getActiveId: () => activeId,
         getDocs: () => docs,
         activeDoc,

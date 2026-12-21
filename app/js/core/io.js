@@ -519,6 +519,279 @@ window.rebindTabToSavedProject = async function (dest, writtenBlob, fallbackName
 
 window.pendingProjectData = null;
 
+/**
+ * Build a .gapdf project package byte array from the given viewer without
+ * prompting for a save destination or mutating save-point / active-tab state.
+ * @param {HTMLElement|null} [viewerArg]
+ * @param {{ pdfName?: string, logSaveAudit?: boolean, onProgress?: (msg: string) => void }} [opts]
+ * @returns {Promise<Uint8Array>}
+ */
+window.buildProjectPackageBytes = async function(viewerArg, opts = {}) {
+    const viewer = viewerArg || (APP.DOM && APP.DOM.viewer) || document.getElementById("viewer");
+    const wrappers = viewer ? viewer.querySelectorAll(".pageWrapper") : document.querySelectorAll(".pageWrapper");
+    if (wrappers.length === 0) throw new Error("No PDF pages found.");
+
+    const report = typeof opts.onProgress === "function" ? opts.onProgress : () => {};
+    const defaultFileName = opts.pdfName || `${stripPdfBaseName(window.currentPdfName)}.gapdf`;
+    const logSaveAudit = opts.logSaveAudit !== false;
+
+    const { PDFDocument } = window.PDFLib || PDFLib;
+    const mergedPdf = await PDFDocument.create();
+    const loadedSourceDocs = {};
+
+    const schema = {
+        // 4.0 = catalog-embedded GAProject (+ optional dual trailer)
+        version: (window.GaProjectState && window.GaProjectState.SCHEMA_VERSION) || "4.0",
+        pdfName: defaultFileName,
+        pages: [],
+        // Rolling change insight (not a legal e-sign trail; see project-audit.js)
+        audit: []
+    };
+
+    for (let i = 0; i < wrappers.length; i++) {
+        if (i % 5 === 0) {
+            report(`Packing page ${i + 1} of ${wrappers.length}...`);
+            await yieldToMain();
+        }
+
+        const wrapper = wrappers[i];
+        const fingerprint = wrapper.dataset.pdfFingerprint;
+        const origPageNum = parseInt(wrapper.dataset.pageId.split("_page_").pop(), 10) - 1;
+
+        if (!loadedSourceDocs[fingerprint]) {
+            const rawBytes = window.sourcePdfBuffers[fingerprint];
+            if (rawBytes) {
+                try {
+                    loadedSourceDocs[fingerprint] = typeof window.loadSourcePdfDocForExport === "function"
+                        ? await window.loadSourcePdfDocForExport(rawBytes, fingerprint)
+                        : await PDFDocument.load(rawBytes, { ignoreEncryption: true });
+                } catch (e) {
+                    console.warn("Could not load source document:", e);
+                }
+            }
+        }
+
+        try {
+            if (loadedSourceDocs[fingerprint]) {
+                const [copiedPage] = await mergedPdf.copyPages(loadedSourceDocs[fingerprint], [origPageNum]);
+                const desiredRot = parseInt(wrapper.dataset.pageRotate, 10);
+                if (Number.isFinite(desiredRot) && typeof copiedPage.setRotation === "function" && window.PDFLib && window.PDFLib.degrees) {
+                    copiedPage.setRotation(window.PDFLib.degrees(((desiredRot % 360) + 360) % 360));
+                }
+                mergedPdf.addPage(copiedPage);
+            } else {
+                throw new Error("Missing source doc");
+            }
+        } catch (e) {
+            console.warn(`Error copying page ${origPageNum}. Inserting blank fallback.`, e);
+            mergedPdf.addPage([
+                parseFloat(wrapper.dataset.baseWidth) || 600,
+                parseFloat(wrapper.dataset.baseHeight) || 800
+            ]);
+        }
+
+        const pageData = {
+            pageIndex: i,
+            pageName: wrapper.dataset.pageName,
+            pageId: wrapper.dataset.pageId || null,
+            originalPageNum: wrapper.dataset.originalPageNum
+                ? parseInt(wrapper.dataset.originalPageNum, 10)
+                : null,
+            overlays: []
+        };
+        const overlays = wrapper.querySelectorAll(".overlayImg, .textOverlay, .shapeOverlay, .formFieldOverlay");
+
+        overlays.forEach(overlay => {
+            const x = parseFloat(overlay.style.left);
+            const y = parseFloat(overlay.style.top);
+            const w = overlay.style.width === "max-content" ? "max-content" : parseFloat(overlay.style.width);
+            const h = overlay.style.height === "auto" ? "auto" : parseFloat(overlay.style.height);
+            const zParsed = parseInt(overlay.style.zIndex, 10);
+
+            let objData = {
+                x, y, w, h,
+                id: overlay.id || crypto.randomUUID(),
+                zIndex: Number.isFinite(zParsed) ? zParsed : null
+            };
+
+            if (overlay.classList.contains("formFieldOverlay")) {
+                const snap = typeof window.serializeFormFieldElement === "function"
+                    ? window.serializeFormFieldElement(overlay)
+                    : null;
+                if (snap) {
+                    objData = Object.assign(objData, snap);
+                    // geometry already on snap; keep id from overlay when present
+                    if (overlay.id) objData.id = overlay.id;
+                } else {
+                    objData.type = "formField";
+                    objData.fieldType = overlay.dataset.fieldType || "text";
+                    objData.fieldName = overlay.dataset.fieldName || "";
+                    objData.required = overlay.dataset.required === "1";
+                    objData.multiline = overlay.dataset.multiline === "1";
+                    objData.defaultValue = overlay.dataset.defaultValue || "";
+                    objData.fontSize = parseFloat(overlay.dataset.fontSize) || 12;
+                    if (overlay.dataset.nativeId) objData.nativeId = overlay.dataset.nativeId;
+                    if (overlay.dataset.importedNative) objData.importedNative = "1";
+                    if (objData.fieldType === "radio") {
+                        objData.optionValue = overlay.dataset.optionValue || "";
+                    }
+                    if (objData.fieldType === "dropdown") {
+                        try { objData.options = JSON.parse(overlay.dataset.options || "[]"); }
+                        catch (_) { objData.options = []; }
+                    }
+                }
+            } else if (overlay.classList.contains("textOverlay")) {
+                objData.type = "text";
+                const textContent = overlay.querySelector(".textContent");
+                objData.content = textContent ? textContent.innerHTML : overlay.innerHTML;
+                objData.styles = {
+                    fontFamily: overlay.style.fontFamily,
+                    fontSize: parseFloat(overlay.style.fontSize),
+                    color: overlay.style.color,
+                    fontWeight: overlay.style.fontWeight,
+                    lineHeight: overlay.style.lineHeight,
+                    backgroundColor: overlay.style.backgroundColor,
+                    border: overlay.style.border,
+                    transform: overlay.style.transform,
+                    minWidth: overlay.style.minWidth,
+                    minHeight: overlay.style.minHeight,
+                    boxSizing: overlay.style.boxSizing,
+                    display: overlay.style.display,
+                    paddingRight: overlay.style.paddingRight,
+                    textAlign: textContent ? textContent.style.textAlign : overlay.style.textAlign,
+                    textAlignLast: textContent ? textContent.style.textAlignLast : overlay.style.textAlignLast,
+                    whiteSpace: textContent ? textContent.style.whiteSpace : overlay.style.whiteSpace,
+                    overflowWrap: textContent ? textContent.style.overflowWrap : overlay.style.overflowWrap
+                };
+                if (overlay.dataset && overlay.dataset.pageDecoration) {
+                    objData.dataset = { pageDecoration: overlay.dataset.pageDecoration };
+                }
+            } else if (overlay.classList.contains("overlayImg")) {
+                objData.type = "image";
+                const img = overlay.querySelector("img");
+                if (img) objData.src = img.src;
+                if (overlay.style.transform) {
+                    objData.styles = { transform: overlay.style.transform };
+                }
+                if (overlay.dataset && overlay.dataset.pageDecoration) {
+                    objData.dataset = { pageDecoration: overlay.dataset.pageDecoration };
+                }
+            } else if (overlay.classList.contains("shape-table")) {
+                objData.type = "table";
+                objData.dataset = { ...overlay.dataset };
+                if (overlay.style.transform) {
+                    objData.styles = { transform: overlay.style.transform };
+                }
+            } else if (overlay.classList.contains("shapeOverlay")) {
+                objData.type = "shape";
+                objData.shapeClass = overlay.className.includes("shape-circle") ? "circle"
+                    : overlay.className.includes("shape-rect") ? "rect"
+                    : overlay.className.includes("shape-arrow") ? "arrow"
+                    : overlay.className.includes("shape-ink") ? "ink"
+                    : "line";
+                if (overlay.dataset && (overlay.dataset.highlight === "1" || overlay.dataset.redact === "1" || overlay.dataset.erase === "1" || objData.shapeClass === "arrow" || objData.shapeClass === "ink")) {
+                    objData.dataset = { ...overlay.dataset };
+                }
+                objData.styles = {
+                    backgroundColor: overlay.style.backgroundColor,
+                    border: overlay.style.border,
+                    borderRadius: overlay.style.borderRadius,
+                    mixBlendMode: overlay.style.mixBlendMode || "",
+                    transform: overlay.style.transform,
+                    transformOrigin: overlay.style.transformOrigin
+                };
+            }
+            pageData.overlays.push(objData);
+        });
+
+        // Always record the page so restore page-matching stays stable,
+        // even when all overlays were deleted.
+        schema.pages.push(pageData);
+    }
+
+    // Forms: copyPages alone does not produce a reloadable AcroForm — always re-embed
+    // when designer shells (or native widgets) are present.
+    const wrapperListProj = Array.from(wrappers);
+    const viewerProj = viewer || (APP.DOM && APP.DOM.viewer) || document;
+    if (typeof window.syncDesignerFormValuesFromNatives === "function") {
+        try { window.syncDesignerFormValuesFromNatives(viewerProj); } catch (_) { /* ignore */ }
+    }
+    let formJobsProj = typeof window.collectDesignerFormFieldsFromWrappers === "function"
+        ? window.collectDesignerFormFieldsFromWrappers(wrapperListProj)
+        : [];
+    let designerCountProj = formJobsProj.reduce((n, j) => n + (j.fields ? j.fields.length : 0), 0);
+    if (designerCountProj === 0 && typeof window.collectNativeFormFieldsFromWrappers === "function") {
+        formJobsProj = window.collectNativeFormFieldsFromWrappers(wrapperListProj) || [];
+        designerCountProj = formJobsProj.reduce((n, j) => n + (j.fields ? j.fields.length : 0), 0);
+    }
+
+    const domShellsProj = viewerProj.querySelectorAll
+        ? viewerProj.querySelectorAll(".formFieldOverlay").length
+        : 0;
+    console.log("[buildProjectPackageBytes] form snapshot=", designerCountProj, "domShells=", domShellsProj);
+
+    if (designerCountProj > 0) {
+        schema.formFieldsManaged = true;
+        report(`Writing ${designerCountProj} form field(s) into project...`);
+        await yieldToMain();
+
+        if (window.embedAllFormFields) {
+            let formFont = null;
+            try {
+                const { StandardFonts } = window.PDFLib || PDFLib;
+                formFont = await mergedPdf.embedFont(StandardFonts.Helvetica);
+            } catch (_) { /* optional */ }
+            // Project: do not burn signed signatures — keep schema re-editable
+            const embedded = await window.embedAllFormFields(
+                mergedPdf, wrapperListProj, formFont, formJobsProj,
+                { burnSignedSignatures: false }
+            );
+            const widgets = (embedded && typeof embedded === "object")
+                ? (embedded.widgets || 0)
+                : (Number(embedded) || 0);
+            console.log("[buildProjectPackageBytes] embedded widgets=", widgets, embedded);
+            if (widgets === 0 && designerCountProj > 0) {
+                console.error("[buildProjectPackageBytes] DOM had", designerCountProj, "fields but embed wrote 0");
+            }
+        }
+    } else if (domShellsProj > 0) {
+        console.error("[buildProjectPackageBytes] CRITICAL: dom shells but snapshot 0");
+    }
+
+    report("Compressing project state...");
+    await yieldToMain();
+
+    if (typeof window.getProjectAuditForSave === "function") {
+        schema.audit = await window.getProjectAuditForSave();
+    }
+    if (logSaveAudit && typeof window.logProjectAudit === "function") {
+        window.logProjectAudit("SAVE_PROJECT", {
+            pages: wrappers.length,
+            auditEntries: Array.isArray(schema.audit) ? schema.audit.length : 0
+        });
+        // Include this save in the next open; re-snapshot after log
+        if (typeof window.getProjectAuditForSave === "function") {
+            schema.audit = await window.getProjectAuditForSave();
+        }
+    }
+
+    report("Embedding project state into PDF…");
+    await yieldToMain();
+
+    // Catalog /GAProject only (no trailing ---GA-SAVE-STATE--- append)
+    if (window.GaProjectState && typeof window.GaProjectState.savePdfWithProjectState === "function") {
+        return window.GaProjectState.savePdfWithProjectState(mergedPdf, schema, {
+            dualWriteTrailer: false
+        });
+    }
+    if (window.GaProjectState && typeof window.GaProjectState.embedProjectStateInPdfDoc === "function") {
+        await window.GaProjectState.embedProjectStateInPdfDoc(mergedPdf, schema);
+        return mergedPdf.save();
+    }
+    console.warn("[buildProjectPackageBytes] GaProjectState missing — saving PDF without embedded schema");
+    return mergedPdf.save();
+};
+
 // --- STEP 1: THE SERIALIZER & BINARY APPENDER ---
 window.exportProject = async function() {
     if (window.isAppBusy && window.isAppBusy()) {
@@ -555,262 +828,11 @@ window.exportProject = async function() {
         window.showLoading("Building project file...");
         await yieldToMain();
 
-        const { PDFDocument } = window.PDFLib || PDFLib;
-        const mergedPdf = await PDFDocument.create();
-        const loadedSourceDocs = {};
-
-        const schema = {
-            // 4.0 = catalog-embedded GAProject (+ optional dual trailer)
-            version: (window.GaProjectState && window.GaProjectState.SCHEMA_VERSION) || "4.0",
+        const finalBytes = await window.buildProjectPackageBytes(viewer, {
             pdfName: defaultFileName,
-            pages: [],
-            // Rolling change insight (not a legal e-sign trail; see project-audit.js)
-            audit: []
-        };
-
-        for (let i = 0; i < wrappers.length; i++) {
-            if (i % 5 === 0) {
-                window.showLoading(`Packing page ${i + 1} of ${wrappers.length}...`);
-                await yieldToMain();
-            }
-
-            const wrapper = wrappers[i];
-            const fingerprint = wrapper.dataset.pdfFingerprint;
-            const origPageNum = parseInt(wrapper.dataset.pageId.split("_page_").pop(), 10) - 1;
-
-            if (!loadedSourceDocs[fingerprint]) {
-                const rawBytes = window.sourcePdfBuffers[fingerprint];
-                if (rawBytes) {
-                    try {
-                        loadedSourceDocs[fingerprint] = typeof window.loadSourcePdfDocForExport === "function"
-                            ? await window.loadSourcePdfDocForExport(rawBytes, fingerprint)
-                            : await PDFDocument.load(rawBytes, { ignoreEncryption: true });
-                    } catch (e) {
-                        console.warn("Could not load source document:", e);
-                    }
-                }
-            }
-
-            try {
-                if (loadedSourceDocs[fingerprint]) {
-                    const [copiedPage] = await mergedPdf.copyPages(loadedSourceDocs[fingerprint], [origPageNum]);
-                    const desiredRot = parseInt(wrapper.dataset.pageRotate, 10);
-                    if (Number.isFinite(desiredRot) && typeof copiedPage.setRotation === "function" && window.PDFLib && window.PDFLib.degrees) {
-                        copiedPage.setRotation(window.PDFLib.degrees(((desiredRot % 360) + 360) % 360));
-                    }
-                    mergedPdf.addPage(copiedPage);
-                } else {
-                    throw new Error("Missing source doc");
-                }
-            } catch (e) {
-                console.warn(`Error copying page ${origPageNum}. Inserting blank fallback.`, e);
-                mergedPdf.addPage([
-                    parseFloat(wrapper.dataset.baseWidth) || 600,
-                    parseFloat(wrapper.dataset.baseHeight) || 800
-                ]);
-            }
-
-            const pageData = {
-                pageIndex: i,
-                pageName: wrapper.dataset.pageName,
-                pageId: wrapper.dataset.pageId || null,
-                originalPageNum: wrapper.dataset.originalPageNum
-                    ? parseInt(wrapper.dataset.originalPageNum, 10)
-                    : null,
-                overlays: []
-            };
-            const overlays = wrapper.querySelectorAll(".overlayImg, .textOverlay, .shapeOverlay, .formFieldOverlay");
-
-            overlays.forEach(overlay => {
-                const x = parseFloat(overlay.style.left);
-                const y = parseFloat(overlay.style.top);
-                const w = overlay.style.width === "max-content" ? "max-content" : parseFloat(overlay.style.width);
-                const h = overlay.style.height === "auto" ? "auto" : parseFloat(overlay.style.height);
-                const zParsed = parseInt(overlay.style.zIndex, 10);
-
-                let objData = {
-                    x, y, w, h,
-                    id: overlay.id || crypto.randomUUID(),
-                    zIndex: Number.isFinite(zParsed) ? zParsed : null
-                };
-
-                if (overlay.classList.contains("formFieldOverlay")) {
-                    const snap = typeof window.serializeFormFieldElement === "function"
-                        ? window.serializeFormFieldElement(overlay)
-                        : null;
-                    if (snap) {
-                        objData = Object.assign(objData, snap);
-                        // geometry already on snap; keep id from overlay when present
-                        if (overlay.id) objData.id = overlay.id;
-                    } else {
-                        objData.type = "formField";
-                        objData.fieldType = overlay.dataset.fieldType || "text";
-                        objData.fieldName = overlay.dataset.fieldName || "";
-                        objData.required = overlay.dataset.required === "1";
-                        objData.multiline = overlay.dataset.multiline === "1";
-                        objData.defaultValue = overlay.dataset.defaultValue || "";
-                        objData.fontSize = parseFloat(overlay.dataset.fontSize) || 12;
-                        if (overlay.dataset.nativeId) objData.nativeId = overlay.dataset.nativeId;
-                        if (overlay.dataset.importedNative) objData.importedNative = "1";
-                        if (objData.fieldType === "radio") {
-                            objData.optionValue = overlay.dataset.optionValue || "";
-                        }
-                        if (objData.fieldType === "dropdown") {
-                            try { objData.options = JSON.parse(overlay.dataset.options || "[]"); }
-                            catch (_) { objData.options = []; }
-                        }
-                    }
-                } else if (overlay.classList.contains("textOverlay")) {
-                    objData.type = "text";
-                    const textContent = overlay.querySelector(".textContent");
-                    objData.content = textContent ? textContent.innerHTML : overlay.innerHTML;
-                    objData.styles = {
-                        fontFamily: overlay.style.fontFamily,
-                        fontSize: parseFloat(overlay.style.fontSize),
-                        color: overlay.style.color,
-                        fontWeight: overlay.style.fontWeight,
-                        lineHeight: overlay.style.lineHeight,
-                        backgroundColor: overlay.style.backgroundColor,
-                        border: overlay.style.border,
-                        transform: overlay.style.transform,
-                        minWidth: overlay.style.minWidth,
-                        minHeight: overlay.style.minHeight,
-                        boxSizing: overlay.style.boxSizing,
-                        display: overlay.style.display,
-                        paddingRight: overlay.style.paddingRight,
-                        textAlign: textContent ? textContent.style.textAlign : overlay.style.textAlign,
-                        textAlignLast: textContent ? textContent.style.textAlignLast : overlay.style.textAlignLast,
-                        whiteSpace: textContent ? textContent.style.whiteSpace : overlay.style.whiteSpace,
-                        overflowWrap: textContent ? textContent.style.overflowWrap : overlay.style.overflowWrap
-                    };
-                    if (overlay.dataset && overlay.dataset.pageDecoration) {
-                        objData.dataset = { pageDecoration: overlay.dataset.pageDecoration };
-                    }
-                } else if (overlay.classList.contains("overlayImg")) {
-                    objData.type = "image";
-                    const img = overlay.querySelector("img");
-                    if (img) objData.src = img.src;
-                    if (overlay.style.transform) {
-                        objData.styles = { transform: overlay.style.transform };
-                    }
-                    if (overlay.dataset && overlay.dataset.pageDecoration) {
-                        objData.dataset = { pageDecoration: overlay.dataset.pageDecoration };
-                    }
-                } else if (overlay.classList.contains("shape-table")) {
-                    objData.type = "table";
-                    objData.dataset = { ...overlay.dataset };
-                    if (overlay.style.transform) {
-                        objData.styles = { transform: overlay.style.transform };
-                    }
-                } else if (overlay.classList.contains("shapeOverlay")) {
-                    objData.type = "shape";
-                    objData.shapeClass = overlay.className.includes("shape-circle") ? "circle"
-                        : overlay.className.includes("shape-rect") ? "rect"
-                        : overlay.className.includes("shape-arrow") ? "arrow"
-                        : overlay.className.includes("shape-ink") ? "ink"
-                        : "line";
-                    if (overlay.dataset && (overlay.dataset.highlight === "1" || overlay.dataset.redact === "1" || overlay.dataset.erase === "1" || objData.shapeClass === "arrow" || objData.shapeClass === "ink")) {
-                        objData.dataset = { ...overlay.dataset };
-                    }
-                    objData.styles = {
-                        backgroundColor: overlay.style.backgroundColor,
-                        border: overlay.style.border,
-                        borderRadius: overlay.style.borderRadius,
-                        mixBlendMode: overlay.style.mixBlendMode || "",
-                        transform: overlay.style.transform,
-                        transformOrigin: overlay.style.transformOrigin
-                    };
-                }
-                pageData.overlays.push(objData);
-            });
-
-            // Always record the page so restore page-matching stays stable,
-            // even when all overlays were deleted.
-            schema.pages.push(pageData);
-        }
-
-        // Forms: copyPages alone does not produce a reloadable AcroForm — always re-embed
-        // when designer shells (or native widgets) are present.
-        const wrapperListProj = Array.from(wrappers);
-        const viewerProj = viewer || (APP.DOM && APP.DOM.viewer) || document;
-        if (typeof window.syncDesignerFormValuesFromNatives === "function") {
-            try { window.syncDesignerFormValuesFromNatives(viewerProj); } catch (_) { /* ignore */ }
-        }
-        let formJobsProj = typeof window.collectDesignerFormFieldsFromWrappers === "function"
-            ? window.collectDesignerFormFieldsFromWrappers(wrapperListProj)
-            : [];
-        let designerCountProj = formJobsProj.reduce((n, j) => n + (j.fields ? j.fields.length : 0), 0);
-        if (designerCountProj === 0 && typeof window.collectNativeFormFieldsFromWrappers === "function") {
-            formJobsProj = window.collectNativeFormFieldsFromWrappers(wrapperListProj) || [];
-            designerCountProj = formJobsProj.reduce((n, j) => n + (j.fields ? j.fields.length : 0), 0);
-        }
-
-        const domShellsProj = viewerProj.querySelectorAll
-            ? viewerProj.querySelectorAll(".formFieldOverlay").length
-            : 0;
-        console.log("[exportProject] form snapshot=", designerCountProj, "domShells=", domShellsProj);
-
-        if (designerCountProj > 0) {
-            schema.formFieldsManaged = true;
-            window.showLoading(`Writing ${designerCountProj} form field(s) into project...`);
-            await yieldToMain();
-
-            if (window.embedAllFormFields) {
-                let formFont = null;
-                try {
-                    const { StandardFonts } = window.PDFLib || PDFLib;
-                    formFont = await mergedPdf.embedFont(StandardFonts.Helvetica);
-                } catch (_) { /* optional */ }
-                // Project: do not burn signed signatures — keep schema re-editable
-                const embedded = await window.embedAllFormFields(
-                    mergedPdf, wrapperListProj, formFont, formJobsProj,
-                    { burnSignedSignatures: false }
-                );
-                const widgets = (embedded && typeof embedded === "object")
-                    ? (embedded.widgets || 0)
-                    : (Number(embedded) || 0);
-                console.log("[exportProject] embedded widgets=", widgets, embedded);
-                if (widgets === 0 && designerCountProj > 0) {
-                    console.error("[exportProject] DOM had", designerCountProj, "fields but embed wrote 0");
-                }
-            }
-        } else if (domShellsProj > 0) {
-            console.error("[exportProject] CRITICAL: dom shells but snapshot 0");
-        }
-
-        window.showLoading("Compressing project state...");
-        await yieldToMain();
-
-        if (typeof window.getProjectAuditForSave === "function") {
-            schema.audit = await window.getProjectAuditForSave();
-        }
-        if (typeof window.logProjectAudit === "function") {
-            window.logProjectAudit("SAVE_PROJECT", {
-                pages: wrappers.length,
-                auditEntries: Array.isArray(schema.audit) ? schema.audit.length : 0
-            });
-            // Include this save in the next open; re-snapshot after log
-            if (typeof window.getProjectAuditForSave === "function") {
-                schema.audit = await window.getProjectAuditForSave();
-            }
-        }
-
-        window.showLoading("Embedding project state into PDF…");
-        await yieldToMain();
-
-        // Catalog /GAProject only (no trailing ---GA-SAVE-STATE--- append)
-        let finalBytes;
-        if (window.GaProjectState && typeof window.GaProjectState.savePdfWithProjectState === "function") {
-            finalBytes = await window.GaProjectState.savePdfWithProjectState(mergedPdf, schema, {
-                dualWriteTrailer: false
-            });
-        } else if (window.GaProjectState && typeof window.GaProjectState.embedProjectStateInPdfDoc === "function") {
-            await window.GaProjectState.embedProjectStateInPdfDoc(mergedPdf, schema);
-            finalBytes = await mergedPdf.save();
-        } else {
-            console.warn("[exportProject] GaProjectState missing — saving PDF without embedded schema");
-            finalBytes = await mergedPdf.save();
-        }
+            logSaveAudit: true,
+            onProgress: window.showLoading
+        });
 
         // octet-stream so OS/file pickers prefer .gapdf association, not "open as PDF"
         const finalBlob = new Blob([finalBytes], { type: "application/octet-stream" });

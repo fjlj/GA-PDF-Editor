@@ -76,6 +76,107 @@
     cursor: pointer;
 }
 .doc-tab-add:hover { background: rgba(255, 255, 255, 0.1); color: #fff; }
+.doc-tab.is-dragging { opacity: 0.45; }
+.doc-tab-bar.is-tab-drag-target { background: #1f2937; }
+.doc-tab-drop-indicator {
+    position: absolute;
+    top: 4px;
+    bottom: 2px;
+    width: 3px;
+    border-radius: 2px;
+    background: #0af;
+    box-shadow: 0 0 6px rgba(0, 170, 255, 0.75);
+    pointer-events: none;
+    z-index: 2;
+}
+.doc-tab-context-menu {
+    position: fixed;
+    z-index: 100005;
+    min-width: 196px;
+    padding: 5px;
+    border-radius: 8px;
+    background: rgba(24, 28, 36, 0.98);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font: 12.5px/1.3 system-ui, Segoe UI, sans-serif;
+}
+.doc-tab-context-menu[hidden] { display: none; }
+.doc-tab-ctx-heading {
+    padding: 4px 10px 2px;
+    font-size: 11px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.5);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+.doc-tab-ctx-item {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    padding: 6px 10px;
+    border: none;
+    border-radius: 5px;
+    background: transparent;
+    color: #e2e8f0;
+    text-align: left;
+    font: inherit;
+    cursor: pointer;
+}
+.doc-tab-ctx-item:hover:not(:disabled) {
+    background: rgba(0, 170, 255, 0.22);
+    color: #fff;
+}
+.doc-tab-ctx-item:disabled {
+    opacity: 0.42;
+    cursor: default;
+}
+.doc-tab-ctx-sep {
+    height: 1px;
+    margin: 3px 6px;
+    background: rgba(255, 255, 255, 0.1);
+}
+.ga-detach-toast {
+    position: fixed;
+    bottom: 18px;
+    right: 18px;
+    z-index: 100005;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 14px;
+    border-radius: 8px;
+    background: rgba(20, 24, 32, 0.96);
+    color: #eef2f7;
+    border: 1px solid rgba(0, 170, 255, 0.5);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+    font: 13px/1.3 system-ui, Segoe UI, sans-serif;
+}
+.ga-detach-toast-btn {
+    background: #0af;
+    color: #0b1220;
+    border: none;
+    border-radius: 5px;
+    padding: 5px 11px;
+    font-weight: 700;
+    cursor: pointer;
+}
+.ga-detach-toast-link {
+    color: #38bdf8;
+    font-weight: 600;
+    text-decoration: underline;
+}
+.ga-detach-toast-close {
+    background: transparent;
+    border: none;
+    color: #94a3b8;
+    font-size: 16px;
+    line-height: 1;
+    cursor: pointer;
+    padding: 2px 4px;
+}
 
 /* Offset chrome when tabs are visible */
 body.has-doc-tabs #headerBar { top: 32px; }

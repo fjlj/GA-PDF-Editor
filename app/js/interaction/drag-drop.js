@@ -7,7 +7,12 @@ let dragCounter = 0;
 const dragOverlay = document.getElementById("dragOverlay"); 
 const dragOverlayText = document.getElementById("dragOverlayText");
 
+function isTabDragEvent(e) {
+    return !!(e && e.dataTransfer && e.dataTransfer.types && Array.from(e.dataTransfer.types).includes("application/x-ga-tab"));
+}
+
 window.addEventListener("dragenter", e => {
+    if (isTabDragEvent(e)) return;
     e.preventDefault(); dragCounter++;
     let isImage = false;
     if (e.dataTransfer.items && e.dataTransfer.items.length > 0) {
@@ -17,6 +22,7 @@ window.addEventListener("dragenter", e => {
 });
 
 window.addEventListener("dragover", e => {
+    if (isTabDragEvent(e)) return;
     e.preventDefault();
     const pageCount = (window.GaWorkspace && window.GaWorkspace.activePageCount)
         ? window.GaWorkspace.activePageCount()
@@ -29,6 +35,7 @@ window.addEventListener("dragover", e => {
 });
 
 window.addEventListener("dragleave", e => {
+    if (isTabDragEvent(e)) return;
     e.preventDefault(); dragCounter--;
     if (dragCounter === 0) dragOverlay.style.display = "none";
 });
@@ -47,6 +54,7 @@ function isPdfLikeFile(file) {
 }
 
 window.addEventListener("drop", async e => {
+    if (isTabDragEvent(e)) return;
     e.preventDefault(); dragCounter = 0; dragOverlay.style.display = "none";
 
     if (window.isAppBusy && window.isAppBusy()) {
