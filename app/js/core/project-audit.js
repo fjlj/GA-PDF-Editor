@@ -151,7 +151,7 @@ window.auditFromHistoryAction = function(action) {
     else if (/delete/i.test(n)) code = "OVERLAY_DELETED";
     else if (/add text|initialize text|add .*box/i.test(n)) code = "TEXT_ADDED";
     else if (/add .*image|dropped image|signature/i.test(n)) code = "IMAGE_ADDED";
-    else if (/shape|rect|circle|ellipse|line|table|draw /i.test(n)) code = "SHAPE_ADDED";
+    else if (/shape|rect|circle|ellipse|line|table|draw |highlight|redact/i.test(n)) code = "SHAPE_ADDED";
     else if (/move|drag|resize|rotate|transform|align/i.test(n)) code = "OVERLAY_TRANSFORM";
     else if (/insert|append|page/i.test(n)) code = "PAGE_CHANGE";
     else if (action.opcode === "COMMIT_TRANSFORM" || action.opcode === "COMMIT_TRANSFORMS") {

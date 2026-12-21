@@ -63,7 +63,7 @@ window.resolveOcrWorkerOptions = async function() {
         const workerSrc = window.b64ToUtf8(window.__TESS_WORKER_B64);
         const combined =
             coreSrc +
-            "\n;\n// === Tesseract worker ===\n" +
+            "\n;\n// --- tesseract worker (file:// offline bootstrap) ---\n" +
             workerSrc;
         window._tessCombinedWorkerBlobUrl = URL.createObjectURL(
             new Blob([combined], { type: "application/javascript" })
@@ -178,9 +178,9 @@ window.resetOcrButtonLabel = function(btn) {
 };
 
 /**
- * Transparent text-layer span from OCR (or restored project) geometry.
- * 1× CSS px in pageContainer / textLayer. Tagged data-ga-ocr so Save PDF
- * can embed them without duplicating native PDF text.
+ * Build a transparent text-layer span from OCR (or restored project) geometry.
+ * Positions are CSS px in the 1× pageContainer / textLayer space.
+ * Tagged with data-ga-ocr so export can embed them without duplicating native PDF text.
  */
 window.buildOcrTextSpan = function(spec) {
     if (!spec) return null;
@@ -242,7 +242,7 @@ window.collectOcrSpansFromContainer = function(container) {
 /**
  * Re-inject stored OCR spans into a page's text layer.
  * @param {{ skipIfTextPresent?: boolean }} [opts]
- *   skipIfTextPresent — exported PDFs already have PDF text; don't duplicate.
+ *   skipIfTextPresent — flattened exports already have PDF text; don't duplicate.
  */
 window.restoreOcrSpansToContainer = function(container, spans, opts) {
     if (!container || !Array.isArray(spans) || !spans.length) return 0;
@@ -302,7 +302,7 @@ window.sanitizeOcrTextForPdfFont = function(text, font) {
 
 /**
  * Write OCR spans onto a pdf-lib page as invisible searchable text (Tr 3).
- * Geometry is 1× visual CSS → MediaBox (Y-flip; /Rotate if visualCssPointToPdfMedia exists).
+ * Geometry is mapped from PDF.js visual CSS into MediaBox space (handles /Rotate).
  * Native PDF text is left alone — only data-ga-ocr spans are added.
  * @returns {number} spans written
  */
@@ -322,14 +322,11 @@ window.embedOcrSpansOnPdfPage = function(page, container, wrapper, font) {
     const visualW = parseFloat(wrapper && wrapper.dataset.baseWidth) || pdfW;
     const visualH = parseFloat(wrapper && wrapper.dataset.baseHeight) || pdfH;
     let rotation = 0;
-    if (wrapper && wrapper.dataset && wrapper.dataset.pageRotate != null && wrapper.dataset.pageRotate !== "") {
-        const pr = parseInt(wrapper.dataset.pageRotate, 10);
-        if (Number.isFinite(pr)) rotation = pr;
-    }
-    if (!rotation) {
-        try {
-            rotation = page.getRotation ? page.getRotation().angle : 0;
-        } catch (_) { rotation = 0; }
+    try {
+        rotation = page.getRotation ? page.getRotation().angle : 0;
+    } catch (_) { rotation = 0; }
+    if (!rotation && wrapper && wrapper.dataset.pageRotate) {
+        rotation = parseInt(wrapper.dataset.pageRotate, 10) || 0;
     }
 
     let viewBox = null;
@@ -347,7 +344,7 @@ window.embedOcrSpansOnPdfPage = function(page, container, wrapper, font) {
         return { x: xCss, y: pdfH - yCss };
     };
 
-    // Register font on this page so Tf uses the resource key, not the display name.
+    // Register font on this page so Tf uses the resource key (F1…), not the font's display name.
     let fontKey = null;
     try {
         if (typeof page.setFont === "function") page.setFont(font);
@@ -451,7 +448,7 @@ document.getElementById("ocrBtn").addEventListener("click", async (e) => {
     btn.disabled = true;
 
     try {
-        // page index for OCR status logger
+        // ✨ THE TRACKER: Create a variable the logger can see!
         let currentPageNum = 1;
         let ocrPages = 0; 
 
@@ -484,7 +481,7 @@ document.getElementById("ocrBtn").addEventListener("click", async (e) => {
             }
             textLayer.innerHTML = "";
 
-            // status: which page is scanning
+            // ✨ THE UPDATE: Tell the logger which page we are on right before it scans!
             currentPageNum = i + 1; 
             btn.textContent = `Page ${currentPageNum}…`;
 
@@ -508,17 +505,17 @@ document.getElementById("ocrBtn").addEventListener("click", async (e) => {
                     const textStr = words.map(w => w.text).join(' ');
                     const charCount = textStr.length;
 
-                    // drop absurd aspect-ratio boxes
+                    // ✨ GARBAGE FILTER 1: Extreme Box Proportions
                     if (height > 50 && charCount < 15) return; 
                     if (charCount > 0 && (width / charCount) > 40) return; 
 
-                    // drop huge empty banner-like detections
+                    // ✨ GARBAGE FILTER 2: The Relaxed "Phantom Banner" Detector
                     // Tables have massive horizontal gaps. We only nuke if it's EXTREME 
                     // (e.g., > 400px wide, and less than 15% of it is actual text)
                     const actualWordsWidth = words.reduce((sum, w) => sum + (w.bbox.x1 - w.bbox.x0), 0) / renderScale;
                     
                     if (width > 400 && (actualWordsWidth / width) < 0.15) {
-                        console.log("OCR: dropped banner-like detection:", textStr);
+                        console.log("Garbage Filter caught an extreme phantom banner:", textStr);
                         return;
                     }
 
@@ -529,7 +526,7 @@ document.getElementById("ocrBtn").addEventListener("click", async (e) => {
                         calculatedFontSize = (height * 0.2) + (widthBasedFontSize * 0.8);
                     }
 
-                    // do not let font size blow past box height
+                    // ✨ THE FONT-SIZE CLAMP: Prevents invisible shields!
                     // Never let the font size be insanely larger than the physical bounding box height
                     calculatedFontSize = Math.min(calculatedFontSize, height * 1.2);
 
@@ -562,7 +559,7 @@ document.getElementById("ocrBtn").addEventListener("click", async (e) => {
             console.log(`Page ${i + 1} OCR Complete.`);
         }
         
-        // kill worker, free RAM
+        // ✨ THE UPGRADE: Terminate the worker to release the RAM now that we are done!
         await worker.terminate();
 
         if (typeof window.logProjectAudit === "function" && ocrPages > 0) {

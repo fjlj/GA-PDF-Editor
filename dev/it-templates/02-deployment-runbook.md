@@ -1,6 +1,6 @@
 # GA PDF Editor — Deployment runbook
 
-**Version covered:** [e.g. 1.5.4]  
+**Version covered:** [e.g. 1.6.10]  
 **Last updated:** [YYYY-MM-DD]  
 **Maintainer:** [IT owner]
 
@@ -112,7 +112,7 @@ During setup or via:
 |-------|---------|
 | Product | GA PDF Editor |
 | Vendor | Give Academy LLC (internal) |
-| Version | 1.5.4 |
+| Version | 1.6.10 |
 | Path | `C:\Apps\GA-PDF-Editor\` |
 | Port | 17880 |
 | Owner | [team] |

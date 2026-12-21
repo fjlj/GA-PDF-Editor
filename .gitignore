@@ -64,6 +64,9 @@ tools/GA-PDF-Launcher/obj/
 _backup*/
 **/_backup*/
 
+# Local one-way sync into D:\GA-PDF-Editor (not part of the product)
+tools/sync-working-copy.ps1
+
 # Case-study capture kit (Puppeteer demos) if reintroduced under dev/
 dev/case-study/demos/
 

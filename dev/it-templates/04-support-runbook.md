@@ -1,7 +1,7 @@
 # GA PDF Editor — Support runbook (Tier 1 / 2)
 
 **Product:** GA PDF Editor  
-**Version:** [e.g. 1.5.4]  
+**Version:** [e.g. 1.6.10]  
 **Escalation:** [mailbox / team]  
 **Last updated:** [YYYY-MM-DD]
 

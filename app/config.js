@@ -10,7 +10,7 @@
     /** @type {Readonly<Record<string, unknown>>} */
     const GA_CONFIG = Object.freeze({
         /** Bump this when shipping script/CSS changes so clients re-fetch. */
-        version: "1.5.14-form-field-align",
+        version: "1.6.10-ga-port",
 
         // === Feature flags ===
         /** Multi-document tab bar (VS Code / Acrobat style). Off = classic single canvas. */
@@ -33,7 +33,7 @@
         sessionRestoreBarTimeoutMs: 30000,
         /**
          * Cache each open PDF's bytes in IndexedDB so tabs restore even without a
-         * FileSystemFileHandle (normal File menu / &lt;input type=file&gt; opens).
+         * FileSystemFileHandle (normal File menu / <input type=file> opens).
          */
         persistPdfBytesInSession: true,
         /** Soft cap per cached PDF (bytes). Larger files still open; only skip byte cache. */
@@ -43,9 +43,10 @@
 
         // === Defaults ===
         /** Initial zoom when a new document tab is created (1.0 = 100%). */
-        defaultZoom: 1.25,
+        defaultZoom: 1.5,
         minZoom: 0.5,
-        maxZoom: 3.0,
+        /** Allow fine alignment work (snip/extend table lines, etc.). */
+        maxZoom: 5.0,
         zoomStep: 0.25,
 
         /** Soft cap on open tabs (oldest closed after confirm when exceeded). */
@@ -55,6 +56,11 @@
         sessionDbName: "ga-pdf-editor-session",
         sessionDbVersion: 1,
         sessionStoreKey: "workspace-v1",
+
+        /** IndexedDB for device-local prefs (typed signature name, etc.). */
+        prefsDbName: "ga-pdf-editor-prefs",
+        prefsDbVersion: 1,
+        savedSignatureKey: "saved-signature-v1",
 
         /** App chrome */
         appTitle: "GA PDF Editor",

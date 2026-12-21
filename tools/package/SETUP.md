@@ -22,6 +22,8 @@ written next to the EXE. Open that shortcut (or `app\index.html`).
 | `lib/pdfjs/` | npm `pdfjs-dist@3.11.174` (renamed to `pdf.local.js` / `pdf.worker.local.js` + cmaps + standard_fonts) |
 | `lib/pdf-lib/` | jsDelivr `pdf-lib@1.17.1` |
 | `lib/html2canvas/` | jsDelivr `html2canvas@1.4.1` |
+| `lib/jszip/` | `jszip.min.js` (split-pages ZIP & `.xlsx` import) |
+| `lib/docx-preview/` | `docx-preview.min.js` (offline `.docx` import) |
 | `lib/tesseract/` | jsDelivr tesseract.js 5.x + eng.traineddata + **file:// embeds** |
 | `assets/fonts/` + `assets/css/fonts.css` | Google Fonts CSS API (woff2) |
 | `lib/qpdf/` | npm `@neslinesli93/qpdf-wasm@0.3.0` + 4-line `window.QpdfModule` patch |
@@ -35,7 +37,7 @@ This is **not** something we invent. It is the public package
 [`@neslinesli93/qpdf-wasm`](https://www.npmjs.com/package/@neslinesli93/qpdf-wasm)
 (qpdf CLI compiled with Emscripten). The app already used that build; the only
 local tweak is exposing `window.QpdfModule` for classic `<script>` tags
-(the vendored comment used to name a different product).
+(comment in-tree still said “CCS PDF Editor”).
 
 `setup.ps1` downloads it automatically and regenerates `qpdf.wasm.embed.js`
 for `file://` offline use. Optional override:

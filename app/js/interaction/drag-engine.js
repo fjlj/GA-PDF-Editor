@@ -2,30 +2,123 @@
 // drag-engine.js: MOVE, RESIZE, & ROTATE MATH
 // ==========================================
 
+/**
+ * Snap a dragged overlay to siblings / page edges.
+ * Supports:
+ *  - same-edge align (left↔left, right↔right, top↔top, bottom↔bottom)
+ *  - abut (left↔right, right↔left, top↔bottom, bottom↔top) — critical for snip+extend
+ *  - center to parent / sibling
+ * Coordinates are page-container CSS px (pre-zoom). SNAP is ~10 screen px.
+ */
+window.calculateSnapping = function(el, parent, newLeft, newTop, opts) {
+    const options = opts && typeof opts === "object" ? opts : {};
+    // Slightly larger magnet for image snippets (table lines are unforgiving)
+    const isImg = el && el.classList && el.classList.contains("overlayImg");
+    const screenSnap = options.screenSnap != null ? options.screenSnap : (isImg ? 12 : 10);
+    const zoom = window.currentZoom || 1;
+    const SNAP = Math.max(1.5, screenSnap / zoom);
 
-window.calculateSnapping = function(el, parent, newLeft, newTop) {
-    const SNAP = 6 / window.currentZoom; 
     const parentRect = parent.getBoundingClientRect();
-    let snappedX = false, snappedY = false;
     let res = { x: newLeft, y: newTop };
 
-    parent.querySelectorAll('.overlayImg, .textOverlay, .shapeOverlay, .formFieldOverlay').forEach(sibling => {
-        if (sibling === el) return; 
-        const sibLeft = parseFloat(sibling.style.left) || 0; const sibTop = parseFloat(sibling.style.top) || 0;
-        if (!snappedX && Math.abs(res.x - sibLeft) < SNAP) { res.x = sibLeft; window.showVerticalGuide(parentRect.left + (sibLeft * window.currentZoom)); snappedX = true; }
-        if (!snappedY && Math.abs(res.y - sibTop) < SNAP) { res.y = sibTop; window.showHorizontalGuide(parentRect.top + (sibTop * window.currentZoom)); snappedY = true; }
+    const elW = parseFloat(el.style.width) || el.offsetWidth || 0;
+    const elH = parseFloat(el.style.height) || el.offsetHeight || 0;
+
+    // Collect candidate X/Y snap targets with guide positions (page coords)
+    const xTargets = []; // { value: pageX for res.x, guide: pageX for line }
+    const yTargets = [];
+
+    // Page edges + center
+    xTargets.push({ value: 0, guide: 0 });
+    yTargets.push({ value: 0, guide: 0 });
+    if (elW > 0) {
+        xTargets.push({ value: parent.offsetWidth - elW, guide: parent.offsetWidth });
+        xTargets.push({ value: (parent.offsetWidth - elW) / 2, guide: parent.offsetWidth / 2 });
+    }
+    if (elH > 0) {
+        yTargets.push({ value: parent.offsetHeight - elH, guide: parent.offsetHeight });
+        yTargets.push({ value: (parent.offsetHeight - elH) / 2, guide: parent.offsetHeight / 2 });
+    }
+
+    parent.querySelectorAll(".overlayImg, .textOverlay, .shapeOverlay, .formFieldOverlay").forEach((sibling) => {
+        if (sibling === el) return;
+        if (sibling.classList.contains("stencil-box") || sibling.classList.contains("selection-marquee") || sibling.classList.contains("shape-erase")) return;
+
+        const sLeft = parseFloat(sibling.style.left);
+        const sTop = parseFloat(sibling.style.top);
+        if (!Number.isFinite(sLeft) || !Number.isFinite(sTop)) return;
+        const sW = parseFloat(sibling.style.width) || sibling.offsetWidth || 0;
+        const sH = parseFloat(sibling.style.height) || sibling.offsetHeight || 0;
+        const sRight = sLeft + sW;
+        const sBottom = sTop + sH;
+
+        // Horizontal: align / abut → resulting res.x
+        xTargets.push({ value: sLeft, guide: sLeft });                         // left = left
+        xTargets.push({ value: sRight - elW, guide: sRight });                  // right = right
+        xTargets.push({ value: sRight, guide: sRight });                        // left = right (abut right of sib)
+        xTargets.push({ value: sLeft - elW, guide: sLeft });                    // right = left (abut left of sib)
+        xTargets.push({ value: sLeft + sW / 2 - elW / 2, guide: sLeft + sW / 2 }); // centers
+
+        // Vertical: align / abut → resulting res.y
+        yTargets.push({ value: sTop, guide: sTop });                            // top = top
+        yTargets.push({ value: sBottom - elH, guide: sBottom });                // bottom = bottom
+        yTargets.push({ value: sBottom, guide: sBottom });                      // top = bottom (extend below)
+        yTargets.push({ value: sTop - elH, guide: sTop });                      // bottom = top (stack above)
+        yTargets.push({ value: sTop + sH / 2 - elH / 2, guide: sTop + sH / 2 }); // centers
     });
 
-    if (!snappedX || !snappedY) {
-        const elCenterX = res.x + (el.offsetWidth / 2); const elCenterY = res.y + (el.offsetHeight / 2);
-        const parentCenterX = parent.offsetWidth / 2; const parentCenterY = parent.offsetHeight / 2;
-        if (!snappedX && Math.abs(elCenterX - parentCenterX) < SNAP) { res.x = parentCenterX - (el.offsetWidth / 2); window.showVerticalGuide(parentRect.left + (parentCenterX * window.currentZoom)); }
-        if (!snappedY && Math.abs(elCenterY - parentCenterY) < SNAP) { res.y = parentCenterY - (el.offsetHeight / 2); window.showHorizontalGuide(parentRect.top + (parentCenterY * window.currentZoom)); }
+    let bestX = null;
+    let bestXDist = SNAP;
+    for (let i = 0; i < xTargets.length; i++) {
+        const t = xTargets[i];
+        if (!Number.isFinite(t.value)) continue;
+        const d = Math.abs(res.x - t.value);
+        if (d < bestXDist) {
+            bestXDist = d;
+            bestX = t;
+        }
     }
+    if (bestX) {
+        res.x = bestX.value;
+        window.showVerticalGuide(parentRect.left + bestX.guide * zoom);
+    }
+
+    let bestY = null;
+    let bestYDist = SNAP;
+    for (let i = 0; i < yTargets.length; i++) {
+        const t = yTargets[i];
+        if (!Number.isFinite(t.value)) continue;
+        const d = Math.abs(res.y - t.value);
+        if (d < bestYDist) {
+            bestYDist = d;
+            bestY = t;
+        }
+    }
+    if (bestY) {
+        res.y = bestY.value;
+        window.showHorizontalGuide(parentRect.top + bestY.guide * zoom);
+    }
+
+    // Pixel-lock: whole page CSS px so table lines don't land on half-pixels
+    res.x = Math.round(res.x);
+    res.y = Math.round(res.y);
     return res;
 };
 
-// === Drag engine ===
+/** Round overlay geometry to whole CSS pixels (anti-blur for snips). */
+window.pixelSnapOverlayBox = function(el) {
+    if (!el || !el.style) return;
+    const left = parseFloat(el.style.left);
+    const top = parseFloat(el.style.top);
+    const w = parseFloat(el.style.width);
+    const h = parseFloat(el.style.height);
+    if (Number.isFinite(left)) el.style.left = Math.round(left) + "px";
+    if (Number.isFinite(top)) el.style.top = Math.round(top) + "px";
+    if (Number.isFinite(w) && w > 0) el.style.width = Math.round(w) + "px";
+    if (Number.isFinite(h) && h > 0) el.style.height = Math.round(h) + "px";
+};
+
+// --- The Master Drag Engine ---
 window.makeDraggable = function(el, resizeHandle = null, dragHandle = null) {
     el.addEventListener("mousedown", e => {
         if (APP.isXRayMode) return;
@@ -42,11 +135,12 @@ window.makeDraggable = function(el, resizeHandle = null, dragHandle = null) {
 
         const isClickingHandle = e.target === resizeHandle || e.target === dragHandle;
         const isSmartText = APP.currentMode === "text" && el.classList.contains("textOverlay");
-        const isSmartShape = (APP.currentMode === "rect" || APP.currentMode === "circle" || APP.currentMode === "line" || APP.currentMode === "table") && el.classList.contains("shapeOverlay");
+        const isSmartShape = (APP.currentMode === "rect" || APP.currentMode === "circle" || APP.currentMode === "line" || APP.currentMode === "arrow" || APP.currentMode === "table" || (APP.currentMode === "pen" && el.classList.contains("shape-ink"))) && el.classList.contains("shapeOverlay");
         const isSmartForm = window.isFormFieldMode && window.isFormFieldMode(APP.currentMode) && isFormEl;
         const isSmartRedact = APP.currentMode === "redact" && el.dataset && el.dataset.redact === "1";
+        const isSmartHighlight = APP.currentMode === "highlight" && el.dataset && el.dataset.highlight === "1";
         
-        if (!isClickingHandle && APP.currentMode !== "select" && APP.currentMode !== "edit" && !isSmartText && !isSmartShape && !isSmartForm && !isSmartRedact) return;
+        if (!isClickingHandle && APP.currentMode !== "select" && APP.currentMode !== "edit" && !isSmartText && !isSmartShape && !isSmartForm && !isSmartRedact && !isSmartHighlight) return;
 
         const isGroupDrag = APP.multiSelectedItems.has(el) || el.classList.contains("stencil-box");
         
@@ -69,7 +163,7 @@ window.makeDraggable = function(el, resizeHandle = null, dragHandle = null) {
         let targetEl = el;
         let lockedAxis = null;
         
-        // Remember start parent for undo
+        // ✨ THE FIX: Track the initial parent so History Undo knows where to put it back!
         let initialParent = targetEl.parentElement; 
 		
 		let startCenterX = 0, startCenterY = 0, startAngle = 0, startRotation = 0;
@@ -80,7 +174,7 @@ window.makeDraggable = function(el, resizeHandle = null, dragHandle = null) {
             if (window.hideGroupToolbar) window.hideGroupToolbar(); 
             groupInitialState = Array.from(APP.multiSelectedItems).map(item => ({
                 el: item,
-                startParent: item.parentElement, // group member start parent
+                startParent: item.parentElement, // ✨ Track group parent
                 startLeft: parseFloat(item.style.left) || 0,
                 startTop: parseFloat(item.style.top) || 0
             }));
@@ -96,73 +190,37 @@ window.makeDraggable = function(el, resizeHandle = null, dragHandle = null) {
         }
 
         if (e.altKey) {
-            const clone = el.cloneNode(true);
-            if (clone.classList.contains("formFieldOverlay")) {
-                // A copy is a new widget. Do not reuse the source field's PDF rect.
-                delete clone.dataset.pdfRect;
-                delete clone.dataset.importBox;
+            // Shared rebind + CREATE_NODE (same path as Ctrl+V paste)
+            const clone = (typeof window.cloneOverlayElement === "function")
+                ? window.cloneOverlayElement(el)
+                : el.cloneNode(true);
+            if (!clone) { /* fall through without clone */ }
+            else {
+                el.parentElement.appendChild(clone);
+                window.setActiveOverlay(clone);
+                const targetContainer = el.parentElement;
+                if (window.GaProcessor) {
+                    window.GaProcessor.commit(
+                        window.GaProcessor.build.createNode(clone, "Clone Item")
+                    );
+                }
+                targetEl = clone;
+                initialParent = targetContainer;
             }
-            const oldDelete = clone.querySelector(".deleteHandle");
-            if (oldDelete) oldDelete.replaceWith(window.createDeleteHandle(clone));
-            
-            const oldDrag = clone.querySelector(".textDragHandle");
-            const newDrag = document.createElement("div");
-            newDrag.className = "textDragHandle";
-            newDrag.innerHTML = "⠿";
-            
-            if (oldDrag) {
-                const textContent = clone.querySelector(".textContent");
-                if (textContent) newDrag.addEventListener("mousedown", () => textContent.blur());
-                oldDrag.replaceWith(newDrag);
-            }
-            
-            const oldControls = clone.querySelector(".textControls");
-            if (oldControls && clone.classList.contains("textOverlay")) {
-                const textContent = clone.querySelector(".textContent");
-                const newControls = document.createElement("div");
-                newControls.className = "textControls";
-                newControls.addEventListener("mousedown", ev => ev.stopPropagation());
-                const toolbarObj = window.createRichTextToolbar(textContent, clone);
-                toolbarObj.sync(clone.style.fontFamily, parseFloat(clone.style.fontSize) || 14, clone.style.color, clone.style.fontWeight || "400", clone.style.lineHeight || "1.2");
-                newControls.appendChild(toolbarObj.element);
-                oldControls.replaceWith(newControls);
-            }
-            
-            if (oldControls && clone.classList.contains("shapeOverlay")) {
-                const type = clone.classList.contains("shape-rect") ? "rect"
-                    : clone.classList.contains("shape-circle") ? "circle"
-                    : clone.classList.contains("shape-line") ? "line"
-                    : "table";
-                oldControls.remove();
-                clone.querySelectorAll(".textDragHandle, .deleteHandle,.rotateHandle").forEach(h => h.remove());
-                
-                if (type === "table") window.buildTableControls(clone);
-                else window.buildShapeControls(clone, type);
-            }
-            
-            el.parentElement.appendChild(clone);
-            window.makeDraggable(clone, clone.querySelector(".resizeHandle"), clone.querySelector(".textDragHandle"));
-            window.setActiveOverlay(clone);
-            const targetContainer = el.parentElement;
-            if (window.GaProcessor) {
-                window.GaProcessor.commit(window.GaProcessor.build.createNode(clone, "Clone Item"));
-            }
-            targetEl = clone;
-            initialParent = targetContainer; // Reset for clone
         }
 		if (e.target.classList.contains("rotateHandle")) {
             rotating = true;
             
-            // Save the current rotation
+            // 1. Save the current rotation
             const currentTransform = targetEl.style.transform || "";
             const match = currentTransform.match(/rotate\(([\d.-]+)deg\)/);
             startRotation = match ? parseFloat(match[1]) : 0;
             
-            // Temporarily un-rotate the element to get its pure physical boundaries
+            // 2. Temporarily un-rotate the element to get its pure physical boundaries
             targetEl.style.transform = "none";
             const rawRect = targetEl.getBoundingClientRect();
             
-            // Read exactly where the CSS transform-origin is set for this specific shape
+            // 3. Read exactly where the CSS transform-origin is set for this specific shape
             const computedStyle = window.getComputedStyle(targetEl);
             let originX = rawRect.width / 2;
             let originY = rawRect.height / 2;
@@ -172,18 +230,18 @@ window.makeDraggable = function(el, resizeHandle = null, dragHandle = null) {
                 const pxX = parseFloat(origins[0]);
                 const pxY = parseFloat(origins[1]);
                 
-                // 0px is valid — do not treat as falsy
+                // ✨ THE FIX: We must check for NaN because 0px is a valid coordinate!
                 // The || operator treats 0 as false, which broke lines that pivot on the left edge.
                 if (!isNaN(pxX)) originX = pxX;
                 if (!isNaN(pxY)) originY = pxY;
             }
             
-            // Because transform-origin is the ONE point that NEVER moves during rotation,
+            // 4. Because transform-origin is the ONE point that NEVER moves during rotation, 
             // we now have our absolute mathematical pivot point!
             startCenterX = rawRect.left + originX;
             startCenterY = rawRect.top + originY;
             
-            // Put the rotation back instantly
+            // 5. Put the rotation back instantly (the user won't even see a flicker)
             targetEl.style.transform = currentTransform;
             
             // Calculate the initial angle of the mouse relative to this perfect center
@@ -207,7 +265,7 @@ window.makeDraggable = function(el, resizeHandle = null, dragHandle = null) {
         let startW = parseFloat(targetEl.style.width) || targetEl.offsetWidth;
         let startH = parseFloat(targetEl.style.height) || targetEl.offsetHeight;
         
-        if (dragging || resizing || rotating) {
+        if (dragging || resizing || rotating) { // ✨ Added rotating
             e.preventDefault();
             e.stopPropagation();
         }
@@ -226,7 +284,7 @@ window.makeDraggable = function(el, resizeHandle = null, dragHandle = null) {
             let dx = (moveEvent.clientX - startGlobalX + scrollDx) / window.currentZoom;
             let dy = (moveEvent.clientY - startGlobalY + scrollDy) / window.currentZoom;
             
-            // rotate around transform-origin
+            // ✨ THE ROTATION ENGINE
             if (rotating) {
                 // Calculate current mouse angle relative to center
                 const currentMouseAngle = Math.atan2(moveEvent.clientY - startCenterY, moveEvent.clientX - startCenterX) * (180 / Math.PI);
@@ -238,11 +296,11 @@ window.makeDraggable = function(el, resizeHandle = null, dragHandle = null) {
                 }
                 
                 targetEl.style.transform = `rotate(${finalAngle}deg)`;
-                if (window.syncOverlayChromeRotation) window.syncOverlayChromeRotation(targetEl);
+                if (window.syncOverlayChrome) window.syncOverlayChrome(targetEl);
             }
             
             if (dragging) {
-                // Reparent when dragged onto another page
+                // ✨ THE MAGIC: Cross-Page Hover Detection & Reparenting
                 let hoveredPage = null;
                 const pages = document.querySelectorAll(".pageContainer");
                 pages.forEach(page => {
@@ -273,7 +331,7 @@ window.makeDraggable = function(el, resizeHandle = null, dragHandle = null) {
                                     stateObj.startLeft += shiftX;
                                     stateObj.startTop += shiftY;
                                 } else if (stencilInitialState && stencilInitialState.el === el) {
-                                    // Keep stencil from jumping on reparent
+                                    // ✨ Shift the stencil origin so it doesn't jump
                                     stencilInitialState.startLeft += shiftX;
                                     stencilInitialState.startTop += shiftY;
                                 }
@@ -289,7 +347,7 @@ window.makeDraggable = function(el, resizeHandle = null, dragHandle = null) {
                 }
 
                 if (isGroupDrag) {
-                    // Clamp group to page top/left
+                    // ✨ PREVENT GROUPS FROM DRAGGING OFF THE TOP/LEFT
                     // Find the bounding box of the group so we don't distort it when clamping
                     let minLeft = Infinity;
                     let minTop = Infinity;
@@ -325,18 +383,26 @@ window.makeDraggable = function(el, resizeHandle = null, dragHandle = null) {
                     }
                     const parent = targetEl.closest(".pageContainer");
                     if (!parent) return;
-                    if (moveEvent.ctrlKey || moveEvent.metaKey) {
+                    // Snap by default (edge-align + abut for snip/extend).
+                    // Hold Ctrl/Meta while dragging for free placement (no magnet).
+                    // Note: Alt is reserved for clone-on-drag — never use it here.
+                    const freeMove = moveEvent.ctrlKey || moveEvent.metaKey;
+                    if (!freeMove) {
                         const snapped = window.calculateSnapping(targetEl, parent, newLeft, newTop);
                         newLeft = snapped.x;
                         newTop = snapped.y;
+                    } else {
+                        // Free move still pixel-locks so snips don't go half-pixel blurry
+                        newLeft = Math.round(newLeft);
+                        newTop = Math.round(newTop);
                     }
                     
-		    // Clamp single item to page
-                    // Hard lock the Top and Left edges at exactly 0
+		    // ✨ PREVENT SINGLE ITEMS FROM DRAGGING OFF-SCREEN
+                    // 1. Hard lock the Top and Left edges at exactly 0
                     newLeft = Math.max(0, newLeft);
                     newTop = Math.max(0, newTop);
                     
-                    // Shrink the bounding box to 10px so the handle can slide completely flush
+                    // 2. Shrink the bounding box to 10px so the handle can slide completely flush 
                     // against the right and bottom edges of the canvas without falling off!
                     const maxLeft = parent.offsetWidth - 5;
                     const maxTop = parent.offsetHeight - 5;
@@ -352,7 +418,7 @@ window.makeDraggable = function(el, resizeHandle = null, dragHandle = null) {
                 let newW = startW + dx;
                 let newH = startH + dy;
 
-                // Shift: lock aspect ratio
+                // ✨ ASPECT RATIO LOCK
                 if (moveEvent.shiftKey && startH !== 0) {
                     const ratio = startW / startH;
                     // Force the height to mathematically align with the width change
@@ -376,7 +442,9 @@ window.makeDraggable = function(el, resizeHandle = null, dragHandle = null) {
                 } else {
                     // Lines double as quick redact bars: free width + height (thickness)
                     const isLine = targetEl.classList.contains("shape-line");
-                    const minW = isLine ? 4 : 20;
+                    const isArrow = targetEl.classList.contains("shape-arrow");
+                    const isInk = targetEl.classList.contains("shape-ink");
+                    const minW = isLine ? 4 : (isArrow ? 16 : 20);
                     targetEl.style.width = Math.max(minW, newW) + "px";
 
                     if (targetEl.classList.contains("textOverlay")) {
@@ -393,6 +461,11 @@ window.makeDraggable = function(el, resizeHandle = null, dragHandle = null) {
                         // Keep thickness spinner in the shape toolbar in sync
                         const thickInput = targetEl.querySelector(".textControls input[type='number']");
                         if (thickInput) thickInput.value = String(Math.round(h));
+                    } else if (isArrow) {
+                        targetEl.style.height = Math.max(12, newH) + "px";
+                        if (typeof window.renderArrowSvg === "function") window.renderArrowSvg(targetEl);
+                    } else if (isInk) {
+                        targetEl.style.height = Math.max(12, newH) + "px";
                     } else {
                         targetEl.style.height = Math.max(5, newH) + "px";
                     }
@@ -419,7 +492,7 @@ window.makeDraggable = function(el, resizeHandle = null, dragHandle = null) {
                     const before = groupInitialState.map(i => ({el: i.el, parent: i.startParent, left: i.startLeft + "px", top: i.startTop + "px"}));
                     const after = groupInitialState.map(i => ({el: i.el, parent: i.el.parentElement, left: i.el.style.left, top: i.el.style.top}));
                     
-                    // Stencil bounds before/after for history
+                    // ✨ 1. CALCULATE THE STENCIL BOUNDS BEFORE & AFTER
                     let beforeBounds = null;
                     let afterBounds = null;
 
@@ -483,7 +556,7 @@ window.makeDraggable = function(el, resizeHandle = null, dragHandle = null) {
             else if (dragging || resizing || rotating) {
                 const endParent = targetEl.parentElement;
                 
-                // Record transform for undo
+                // ✨ Ensure transform changes trigger history pushes!
                 if (targetEl.style.left !== initialStyles.left || targetEl.style.top !== initialStyles.top || targetEl.style.width !== initialStyles.width || targetEl.style.height !== initialStyles.height || targetEl.style.transform !== initialStyles.transform || initialParent !== endParent) {
                     
                     const before = { ...initialStyles };
@@ -507,6 +580,16 @@ window.makeDraggable = function(el, resizeHandle = null, dragHandle = null) {
                 }
             }
             targetEl.classList.remove("is-dragging");
+
+            // Whole-pixel geometry after move/resize (prevents 0.5px table-line gaps)
+            if ((dragging || resizing) && targetEl && typeof window.pixelSnapOverlayBox === "function") {
+                window.pixelSnapOverlayBox(targetEl);
+            }
+            if (isGroupDrag && groupInitialState.length && typeof window.pixelSnapOverlayBox === "function") {
+                groupInitialState.forEach((item) => {
+                    if (item.el) window.pixelSnapOverlayBox(item.el);
+                });
+            }
             
             if (targetEl && window.adjustToolbarPosition) window.adjustToolbarPosition(targetEl);
 

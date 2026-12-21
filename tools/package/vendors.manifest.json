@@ -32,6 +32,21 @@
     ],
     "dest": "lib/html2canvas/html2canvas.min.js"
   },
+  "jszip": {
+    "urls": [
+      "https://unpkg.com/jszip@3.10.2/dist/jszip.min.js",
+      "https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js",
+      "https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"
+    ],
+    "dest": "lib/jszip/jszip.min.js"
+  },
+  "docxPreview": {
+    "urls": [
+      "https://unpkg.com/docx-preview@0.4.1/dist/docx-preview.min.js",
+      "https://cdn.jsdelivr.net/npm/docx-preview@0.4.1/dist/docx-preview.min.js"
+    ],
+    "dest": "lib/docx-preview/docx-preview.min.js"
+  },
   "tesseract": {
     "tesseractJs": {
       "urls": [

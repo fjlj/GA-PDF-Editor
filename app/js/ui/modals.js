@@ -3,10 +3,10 @@
 // ==========================================
 
 window.makeModalDraggable = function(modal) {
-    if (!modal) return;
+    if (!modal || modal.querySelector(".drop-modal-content")) return;
     let isDragging = false; let startX, startY, initialLeft, initialTop;
     modal.addEventListener("mousedown", (e) => {
-        if (e.target.closest('button, input, select, label, #editModalText, #sigPreviews, .editModalControls, .close-btn')) return; 
+        if (e.target.closest('button, input, select, textarea, a, label, #editModalText, #sigPreviews, .sig-saved-row, .editModalControls, .close-btn, #splitPagesList, .split-page-chip')) return; 
         isDragging = true; startX = e.clientX; startY = e.clientY;
         if (modal.style.transform !== "none") {
             const rect = modal.getBoundingClientRect();

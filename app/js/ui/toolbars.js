@@ -39,7 +39,7 @@ window.createRichTextToolbar = function(textNode, styleNode) {
             let pickedColor = null;
 
             try {
-                // Hide the modal to reveal the document
+                // 1. Hide the modal to reveal the document
                 if (parentModal) {
                     // Stash current display state to restore it cleanly later
                     parentModal.dataset.prevDisplay = parentModal.style.display;
@@ -55,7 +55,7 @@ window.createRichTextToolbar = function(textNode, styleNode) {
                     await new Promise(r => setTimeout(r, 50)); 
                 }
 
-                // Open the native picker
+                // 2. Open the native picker
                 const dropper = new EyeDropper();
                 const result = await dropper.open();
                 pickedColor = result.sRGBHex;
@@ -63,14 +63,14 @@ window.createRichTextToolbar = function(textNode, styleNode) {
             } catch (err) {
                 // User pressed Escape/Cancel, do nothing
             } finally {
-                // ALWAYS restore the modal, whether successful or cancelled
+                // 3. ALWAYS restore the modal, whether successful or cancelled
                 if (parentModal) {
                     parentModal.style.opacity = '1';
                     parentModal.style.pointerEvents = 'auto';
                 }
             }
 
-            // Apply the color ONLY AFTER the modal is visible again
+            // 4. Apply the color ONLY AFTER the modal is visible again
             if (pickedColor) {
                 colorInput.value = pickedColor;
                 colorInput.dispatchEvent(new Event("input")); // Triggers your existing style logic
@@ -135,7 +135,7 @@ window.createRichTextToolbar = function(textNode, styleNode) {
 
     fillPicker.addEventListener("input", e => { styleNode.style.backgroundColor = e.target.value; });
     clearFillBtn.addEventListener("mousedown", e => { e.preventDefault(); styleNode.style.backgroundColor = "transparent"; styleNode.style.border = "none"; });
-	// Border controls wrapper
+	// ✨ THE NEW BORDER WRAPPER ✨
     const borderWrapper = document.createElement("div"); 
     borderWrapper.style.cssText = "display: flex; align-items: center; border: 1px solid #ccc; border-radius: 4px; padding: 0 4px; height: 26px; background: #fff;";
     
@@ -241,7 +241,7 @@ window.createRichTextToolbar = function(textNode, styleNode) {
             if (bg && bg !== "transparent" && bg !== "rgba(0, 0, 0, 0)") fillPicker.value = window.rgbToHex(bg);
             else fillPicker.value = "#ffffff";
 
-            // Keep border UI in sync with the overlay
+            // ✨ NEW BORDER SYNC LOGIC
             if (!isModal) {
                 const bStyle = styleNode.style.borderStyle;
                 const bWidth = parseInt(styleNode.style.borderWidth) || 0;

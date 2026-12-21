@@ -2,7 +2,7 @@
 // file-import.js: PDF LOADING & MODALS
 // ==========================================
 
-// === File import ===
+// --- Unified File Import Engine ---
 window.pendingImportFiles = [];
 /** Optional FileSystemFileHandle parallel to pendingImportFiles (same index). */
 window.pendingImportHandles = [];
@@ -53,16 +53,26 @@ function workspaceApi() {
 async function loadFilesIntoActiveTab(pdfFiles, handles) {
     if (!pdfFiles || !pdfFiles.length) return;
     const ws = workspaceApi();
+    const hasDocx = pdfFiles.some((f) =>
+        (typeof window.needsPdfConversion === "function" && window.needsPdfConversion(f))
+        || (typeof window.isDocxFile === "function" && window.isDocxFile(f))
+    );
     const total = pdfFiles.length;
-    // Smashing several PDFs together is slow. Dim + block save so nobody exports half a sandwich.
-    const showBusy = total > 1 && typeof window.showLoading === "function";
+    // Multi-file combine or DOCX conversion can take a while; dim UI so users don't save mid-load.
+    const showBusy = (total > 1 || hasDocx) && typeof window.showLoading === "function";
 
     try {
+        if (hasDocx && typeof window.prepareImportFiles === "function") {
+            const prepared = await window.prepareImportFiles(pdfFiles, handles, { manageLoading: false });
+            pdfFiles = prepared.files;
+            handles = prepared.handles;
+        }
         if (showBusy) {
-            window.showLoading(`Loading PDF 1 of ${total}…`);
+            window.showLoading(total > 1 ? `Loading file 1 of ${total}…` : `Loading ${pdfFiles[0].name}…`);
         }
 
-        // Pin THIS tab's viewer. Tab switch mid-render used to teleport pages. Spooky.
+        // Pin the active tab's viewer so a concurrent restore/tab switch
+        // cannot dump pages into the wrong document.
         const targetDoc = ws && typeof ws.activeDoc === "function" ? ws.activeDoc() : null;
         const targetViewer = (targetDoc && targetDoc.viewer)
             || (APP.DOM && APP.DOM.viewer)
@@ -84,6 +94,7 @@ async function loadFilesIntoActiveTab(pdfFiles, handles) {
             }
             await window.renderPDF(await pdfFiles[i].arrayBuffer(), true, { viewer: targetViewer });
         }
+        // Re-assert title after load (stash/restore must not leave a stale name)
         if (ws && ws.setDocTitle && targetDoc) {
             ws.setDocTitle(targetDoc, pdfFiles[0].name, handles[0] || null, window.fileSourcePath(pdfFiles[0]) || undefined);
         }
@@ -94,16 +105,14 @@ async function loadFilesIntoActiveTab(pdfFiles, handles) {
             const schema = window.pendingProjectData;
             window.pendingProjectData = null;
             try {
-                const root = targetViewer
-                    || (window.APP && APP.DOM && APP.DOM.viewer)
-                    || document.getElementById("viewer");
+                const root = (window.APP && APP.DOM && APP.DOM.viewer) || document.getElementById("viewer");
                 if (root) {
                     root._gaProjectSchema = schema;
                     const expectedForms = (Array.isArray(schema.pages) ? schema.pages : [])
                         .reduce((n, p) => n + ((p.overlays || []).filter((o) => o && o.type === "formField").length), 0);
                     if (expectedForms > 0) root.dataset.expectedFormFields = String(expectedForms);
                 }
-                window.applyProjectData(schema, root);
+                window.applyProjectData(schema);
                 if (typeof window.scheduleSuppressNativesForDesignerTwins === "function") {
                     window.scheduleSuppressNativesForDesignerTwins(root || undefined);
                 }
@@ -141,12 +150,17 @@ function showDropChoiceModal(pdfFiles, handles, intent) {
     const newBtn = document.getElementById("dropNewBtn");
     const n = pdfFiles.length;
     const multi = n > 1;
+    const hasDocx = pdfFiles.some((f) =>
+        (typeof window.needsPdfConversion === "function" && window.needsPdfConversion(f))
+        || (typeof window.isDocxFile === "function" && window.isDocxFile(f))
+    );
+    const noun = hasDocx ? (multi ? "files" : "file") : (multi ? "PDFs" : "PDF");
 
     if (intent === "empty-multi") {
         if (titleEl) {
             titleEl.textContent = multi
-                ? `How would you like to load these ${n} PDFs?`
-                : "How would you like to load this PDF?";
+                ? `How would you like to load these ${n} ${noun}?`
+                : `How would you like to load this ${noun}?`;
         }
         if (appendBtn) {
             appendBtn.textContent = multi
@@ -161,8 +175,8 @@ function showDropChoiceModal(pdfFiles, handles, intent) {
     } else {
         if (titleEl) {
             titleEl.textContent = multi
-                ? `How would you like to load these ${n} PDFs?`
-                : "How would you like to load this PDF?";
+                ? `How would you like to load these ${n} ${noun}?`
+                : `How would you like to load this ${noun}?`;
         }
         if (appendBtn) {
             appendBtn.textContent = multi
@@ -203,11 +217,18 @@ window.processPdfFiles = async function(files, forceAppend = false, opts = {}) {
         return;
     }
     const list = Array.from(files || []);
-    const pdfFiles = list.filter(f => f && (
-        f.name.toLowerCase().endsWith(".gapdf")
-        || f.name.toLowerCase().endsWith(".pdf")
-        || f.type === "application/pdf"
-    ));
+    const pdfFiles = list.filter(f => {
+        if (!f) return false;
+        if (typeof window.isSupportedImportFile === "function") {
+            return window.isSupportedImportFile(f);
+        }
+        const lower = f.name.toLowerCase();
+        return lower.endsWith(".gapdf")
+            || lower.endsWith(".pdf")
+            || lower.endsWith(".docx")
+            || f.type === "application/pdf"
+            || f.type === "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+    });
     if (pdfFiles.length === 0) return;
 
     const handles = Array.isArray(opts.handles) ? opts.handles : [];
@@ -251,7 +272,110 @@ window.processPdfFiles = async function(files, forceAppend = false, opts = {}) {
     showDropChoiceModal(pdfFiles, handles, "append");
 };
 
-// === Insert location ===
+function nextBlankDocumentName() {
+    const ws = workspaceApi();
+    const existing = new Set();
+    if (ws && typeof ws.getDocs === "function") {
+        const docs = ws.getDocs();
+        if (docs && typeof docs.forEach === "function") {
+            docs.forEach((d) => {
+                if (d && (d.title || d.pdfName)) {
+                    existing.add(String(d.title || d.pdfName).trim().toLowerCase());
+                }
+            });
+        }
+    }
+    if (window.currentPdfName) {
+        existing.add(String(window.currentPdfName).trim().toLowerCase());
+    }
+    if (!existing.has("blank document.pdf") && !existing.has("blank document")) {
+        return "Blank Document.pdf";
+    }
+    let idx = 2;
+    while (existing.has(`blank document ${idx}.pdf`) || existing.has(`blank document ${idx}`)) {
+        idx++;
+    }
+    return `Blank Document ${idx}.pdf`;
+}
+
+/**
+ * Generate a standard 8.5x11 (612x792 pt) blank PDF File in memory.
+ */
+window.createBlankPdfFile = async function(opts = {}) {
+    const PDFLibNS = window.PDFLib || (typeof PDFLib !== "undefined" ? PDFLib : null);
+    if (!PDFLibNS || !PDFLibNS.PDFDocument) {
+        throw new Error("PDF-Lib is not loaded.");
+    }
+    const width = Number(opts.width) > 0 ? Number(opts.width) : 612;
+    const height = Number(opts.height) > 0 ? Number(opts.height) : 792;
+    const pdfDoc = await PDFLibNS.PDFDocument.create();
+    pdfDoc.addPage([width, height]);
+    // Stamp GA metadata + unique subject so each generated blank page has a distinct fingerprint
+    pdfDoc.setProducer("GA PDF Editor");
+    pdfDoc.setCreator("GA PDF Editor");
+    pdfDoc.setKeywords(["GA-PDF-Editor", "blank-document"]);
+    pdfDoc.setSubject("ga-blank-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8));
+    const bytes = await pdfDoc.save();
+    return new File([bytes], opts.fileName || "Blank Document.pdf", { type: "application/pdf" });
+};
+
+/**
+ * Create a new blank 8.5x11 document (in current empty tab, or a new tab).
+ */
+window.createNewBlankDocument = async function(opts = {}) {
+    if (window.isAppBusy && window.isAppBusy()) {
+        if (typeof window.customAlert === "function") {
+            window.customAlert("Please wait for the current operation to finish.", "⏳ Still working");
+        }
+        return;
+    }
+    const ws = workspaceApi();
+    if (ws && typeof ws.ensureActiveDocument === "function") {
+        ws.ensureActiveDocument();
+    }
+    const blankFile = await window.createBlankPdfFile(
+        Object.assign({ fileName: nextBlankDocumentName() }, opts)
+    );
+    if (activePageCount() === 0) {
+        await loadFilesIntoActiveTab([blankFile], [null]);
+        return;
+    }
+    if (tabbedMode() && ws && typeof ws.openFilesAsTabs === "function") {
+        await ws.openFilesAsTabs([{ file: blankFile, handle: null }]);
+        return;
+    }
+    const dirty = window.historyEngine
+        && (window.historyEngine.undoStack.length || 0) !== (window.historyEngine.savePoint || 0);
+    if (dirty && typeof window.customConfirm === "function") {
+        const ok = await window.customConfirm(
+            "Replace the current document with a new blank page? Unsaved changes will be lost.",
+            "📃 New Blank Document"
+        );
+        if (!ok) return;
+    }
+    await loadFilesIntoActiveTab([blankFile], [null]);
+};
+
+/**
+ * Add a blank 8.5x11 page to the current document (or start one if empty).
+ */
+window.addBlankPage = async function(opts = {}) {
+    if (window.isAppBusy && window.isAppBusy()) {
+        if (typeof window.customAlert === "function") {
+            window.customAlert("Please wait for the current operation to finish.", "⏳ Still working");
+        }
+        return;
+    }
+    if (activePageCount() === 0) {
+        return window.createNewBlankDocument(opts);
+    }
+    const blankFile = await window.createBlankPdfFile(
+        Object.assign({ fileName: "Blank_Page.pdf" }, opts)
+    );
+    await window.processPdfFiles([blankFile], true);
+};
+
+// --- The Location Engine (Top, Current, Bottom) ---
 window.processInsertion = async function(position) {
     document.getElementById("insertChoiceModal").style.display = "none";
     if (window.pendingImportFiles.length === 0) return;
@@ -263,24 +387,32 @@ window.processInsertion = async function(position) {
         insertBtn.disabled = true;
     }
 
-    const files = window.pendingImportFiles.slice();
+    let files = window.pendingImportFiles.slice();
     const total = files.length;
+    const hasDocx = files.some((f) =>
+        (typeof window.needsPdfConversion === "function" && window.needsPdfConversion(f))
+        || (typeof window.isDocxFile === "function" && window.isDocxFile(f))
+    );
     const showBusy = typeof window.showLoading === "function";
     let allAddedWrappers = [];
 
     try {
+        if (hasDocx && typeof window.prepareImportFiles === "function") {
+            const prepared = await window.prepareImportFiles(files, [], { manageLoading: false });
+            files = prepared.files;
+        }
         if (showBusy) {
             window.showLoading(
                 total > 1
-                    ? `Inserting PDF 1 of ${total}…`
-                    : "Inserting PDF…"
+                    ? `Inserting file 1 of ${total}…`
+                    : "Inserting file…"
             );
         }
 
         const insertViewer = (APP.DOM && APP.DOM.viewer) || document.getElementById("viewer");
         for (let i = 0; i < files.length; i++) {
             if (showBusy && total > 1) {
-                window.showLoading(`Inserting PDF ${i + 1} of ${total}…`);
+                window.showLoading(`Inserting file ${i + 1} of ${total}…`);
             }
             const addedWrappers = await window.renderPDF(await files[i].arrayBuffer(), true, {
                 viewer: insertViewer
@@ -343,10 +475,11 @@ window.processInsertion = async function(position) {
                 const steps = allAddedWrappers.map((w) =>
                     window.GaProcessor.build.createNode(w, "Insert page")
                 );
+                const isSingleBlank = files.length === 1 && files[0].name === "Blank_Page.pdf";
                 window.GaProcessor.commit(
                     window.GaProcessor.build.compound(
                         steps,
-                        `Inserted ${files.length} PDF(s)`
+                        isSingleBlank ? "Insert Blank Page" : `Inserted ${files.length} PDF(s)`
                     )
                 );
             }
@@ -376,7 +509,7 @@ document.getElementById("insertCancelBtn").addEventListener("click", () => {
     window.pendingImportIntent = null;
 });
 
-// === Open PDF button ===
+// --- Open PDF Button Listener ---
 APP.DOM.fileInput.addEventListener("change", e => {
     window.processPdfFiles(e.target.files, false);
     APP.DOM.fileInput.value = "";
@@ -393,7 +526,7 @@ document.getElementById("imageInput").addEventListener("change", (e) => {
     reader.readAsDataURL(file); e.target.value = "";
 });
 
-// === Choice modal buttons ===
+// --- Choice Modal Button Wiring ---
 document.getElementById("dropAppendBtn").addEventListener("click", async () => {
     APP.DOM.dropChoiceModal.style.display = "none";
     const files = window.pendingImportFiles.slice();
@@ -418,35 +551,55 @@ document.getElementById("dropNewBtn").addEventListener("click", async () => {
     APP.DOM.dropChoiceModal.style.display = "none";
     if (window.pendingImportFiles.length === 0) return;
 
-    const files = window.pendingImportFiles.slice();
-    const handles = (window.pendingImportHandles || []).slice();
+    let files = window.pendingImportFiles.slice();
+    let handles = (window.pendingImportHandles || []).slice();
     window.pendingImportFiles = [];
     window.pendingImportHandles = [];
     window.pendingImportIntent = null;
 
-    // Tabbed: open each file in its own tab
-    if (tabbedMode() && window.GaWorkspace && typeof window.GaWorkspace.openFilesAsTabs === "function") {
-        const items = files.map((file, i) => ({
-            file,
-            handle: handles[i] || null,
-            sourcePath: window.fileSourcePath(file) || null
-        }));
-        await window.GaWorkspace.openFilesAsTabs(items);
-        return;
+    try {
+        const hasDocx = files.some((f) =>
+        (typeof window.needsPdfConversion === "function" && window.needsPdfConversion(f))
+        || (typeof window.isDocxFile === "function" && window.isDocxFile(f))
+    );
+        if (hasDocx && typeof window.prepareImportFiles === "function") {
+            const prepared = await window.prepareImportFiles(files, handles);
+            files = prepared.files;
+            handles = prepared.handles;
+        }
+
+        // Tabbed: open each file in its own tab
+        if (tabbedMode() && window.GaWorkspace && typeof window.GaWorkspace.openFilesAsTabs === "function") {
+            const items = files.map((file, i) => ({
+                file,
+                handle: handles[i] || null,
+                sourcePath: window.fileSourcePath(file) || null
+            }));
+            await window.GaWorkspace.openFilesAsTabs(items, { interactive: true });
+            return;
+        }
+
+        // Classic single-document: replace after dirty confirm
+        const savedStackSize = window.historyEngine.savePoint || 0;
+        const currentStackSize = window.historyEngine.undoStack.length;
+
+        if (currentStackSize !== savedStackSize && !(await window.customConfirm(
+            "You have unsaved changes. Are you sure you want to open a new file and discard your work?",
+            "⚠️ Unsaved Changes"
+        ))) {
+            return;
+        }
+
+        await loadFilesIntoActiveTab(files, handles);
+    } catch (err) {
+        console.error("[file-import] Open as New Tab failed:", err);
+        if (typeof window.customAlert === "function") {
+            window.customAlert(
+                "Could not open file in a new tab:\n" + (err && err.message ? err.message : String(err)),
+                "⚠️ Open Failed"
+            );
+        }
     }
-
-    // Classic single-document: replace after dirty confirm
-    const savedStackSize = window.historyEngine.savePoint || 0;
-    const currentStackSize = window.historyEngine.undoStack.length;
-
-    if (currentStackSize !== savedStackSize && !(await window.customConfirm(
-        "You have unsaved changes. Are you sure you want to open a new file and discard your work?",
-        "⚠️ Unsaved Changes"
-    ))) {
-        return;
-    }
-
-    await loadFilesIntoActiveTab(files, handles);
 });
 
 document.getElementById("dropCancelBtn").addEventListener("click", () => {

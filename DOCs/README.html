@@ -31,7 +31,7 @@
 </tr>
 <tr>
 <td><strong>Version</strong></td>
-<td><strong>1.5.14</strong></td>
+<td><strong>1.6.10</strong></td>
 </tr>
 <tr>
 <td><strong>Owner</strong></td>
@@ -39,20 +39,20 @@
 </tr>
 <tr>
 <td><strong>Last updated</strong></td>
-<td>2026-10-22</td>
+<td>2026-12-12</td>
 </tr>
 <tr>
 <td><strong>Downloads / releases</strong></td>
 <td><strong><a href="https://give.academy/GA-PDF-Editor/">give.academy/GA-PDF-Editor</a></strong></td>
 </tr>
 </table>
-<p>Internal <strong>offline-first</strong> PDF viewer and editor. Open PDFs or **<code>.gapdf</code><strong> projects, annotate, fill and design fillable AcroForm fields, run </strong>local OCR<strong>, and save either an editable project or a final PDF (annotations flattened; form fields remain fillable; optional password on export). Document bytes stay on the device — the app does </strong>not** upload content to a server.</p>
+<p>Internal <strong>offline-first</strong> PDF viewer and editor. Open PDFs, **<code>.gapdf</code>** projects, Word (<code>.docx</code>), or Excel/CSV (<code>.xlsx</code>, <code>.xlsm</code>, <code>.xls</code>, <code>.csv</code>) files; annotate, highlight, erase, stamp, search/redact, reduce file size, split/combine/rotate pages, fill and auto-detect/design fillable AcroForm fields, run <strong>local OCR</strong>, and save either an editable project or a final PDF (annotations flattened; form fields remain fillable; optional password on export). Document bytes stay on the device — the app does <strong>not</strong> upload content to a server.</p>
 <h3>Download releases (recommended)</h3>
 <p><strong>This repository is the source tree.</strong> Packaged builds (slim/full zip, ready-to-run) are published on the product site — not as git tags or <code>dist/</code> artifacts in this repo:</p>
 <p><strong>→ <a href="https://give.academy/GA-PDF-Editor/">https://give.academy/GA-PDF-Editor/</a></strong></p>
 <p>This GitHub tree is <strong>slim source only</strong> (app JS/CSS/HTML, packager, docs, SVC C sources). It does <strong>not</strong> include vendored <code>app/lib/*</code>, web fonts, or prebuilt <code>GA-PDF-Editor-SVC.exe</code> — those come from the download site or a one-time setup (below).</p>
-<p><strong>Stack:</strong> Static HTML / CSS / vanilla JavaScript, PDF.js, pdf-lib, QPDF (WASM), html2canvas, Tesseract.js (fetched into <code>app/lib/</code> by setup). Optional localhost SVC shell for a clean origin (PWA-friendly).</p>
-<p>See also: <strong><a href="VERSION">VERSION</a></strong> for semver notes &#183; <strong><a href="dev/HOW-TO.html">dev/HOW-TO.md</a></strong> for everyday use &#183; <strong><a href="dev/CHANGELOG-1.5.5.html">dev/CHANGELOG-1.5.5.md</a></strong> for this patch.</p>
+<p><strong>Stack:</strong> Static HTML / CSS / vanilla JavaScript, PDF.js, pdf-lib, QPDF (WASM), html2canvas, Tesseract.js, JSZip, docx-preview (fetched into <code>app/lib/</code>). Optional localhost SVC shell for a clean origin (PWA-friendly).</p>
+<p>See also: <strong><a href="VERSION">VERSION</a></strong> for semver notes &#183; <strong><a href="dev/HOW-TO.html">dev/HOW-TO.md</a></strong> for everyday use &#183; <strong><a href="dev/CHANGELOG-1.6.10.html">dev/CHANGELOG-1.6.10.md</a></strong> for release notes.</p>
 <hr>
 <h2>Getting started (from this source repo)</h2>
 <p>End users who only want to run the app should use a <strong><a href="https://give.academy/GA-PDF-Editor/">site release</a></strong>. The steps below are for people who cloned GitHub and need a working tree.</p>
@@ -106,6 +106,14 @@ cd GA-PDF-Editor</code></pre>
 <td>html2canvas</td>
 </tr>
 <tr>
+<td><code>app/lib/jszip/</code></td>
+<td>JSZip (split-pages <code>.zip</code> &amp; <code>.xlsx</code> import)</td>
+</tr>
+<tr>
+<td><code>app/lib/docx-preview/</code></td>
+<td>docx-preview (offline <code>.docx</code> import)</td>
+</tr>
+<tr>
 <td><code>app/lib/tesseract/</code></td>
 <td>Tesseract.js + English data + <code>file://</code> embeds</td>
 </tr>
@@ -154,11 +162,12 @@ cd ..\..</code></pre>
 set GAPDF_SVC_PORT=27991</code></pre>
 <h3>5. Smoke-check</h3>
 <ol>
-<li>Open a multi-page PDF  </li>
-<li>Editor: text + rectangle + circle (<strong>O</strong>); undo/redo  </li>
-<li>Save <strong>Project</strong> (<code>.gapdf</code>) and reopen  </li>
-<li>Save <strong>PDF</strong>  </li>
-<li>Optional: Form workspace field → export fillable PDF; OCR; password protect  </li>
+<li>Open a multi-page PDF (or <code>.docx</code> / <code>.xlsx</code> / New Blank Document)</li>
+<li>Editor: text, highlight (<strong>H</strong>), erase area (<strong>W</strong>), rectangle/circle/arrow/pen (<strong>R</strong>/<strong>O</strong>/<strong>A</strong>/<strong>P</strong>), rubber stamp (<strong>K</strong>); undo/redo</li>
+<li>Find (<code>Ctrl+F</code>) + Highlight All / Redact All; Zoom Fit (<strong>0</strong> / <strong>Shift+0</strong>) &amp; Jump to Page (<code>Ctrl+G</code>)</li>
+<li>Pages sidebar: Rotate, Duplicate, Extract / Split Pages, Reduce File Size</li>
+<li>Export <strong>Project</strong> (<code>.gapdf</code>, <code>Ctrl+S</code>) and reopen</li>
+<li>Save <strong>PDF</strong> (with covered-text erase) + optional Form workspace (<strong>✨ Auto-detect Form Fields</strong>), OCR, password protect  </li>
 </ol>
 <h3>6. Build a redistributable zip (maintainers)</h3>
 <p>After steps 2–3 (libs + <strong>your built</strong> SVC at repo root):</p>
@@ -235,16 +244,28 @@ set GAPDF_SVC_PORT=27991</code></pre>
 <th>Highlights</th>
 </tr>
 <tr>
-<td><strong>Tabs</strong></td>
-<td>Multi-document workspace (optional via <code>config.js</code>)</td>
+<td><strong>Tabs &amp; import</strong></td>
+<td>Multi-document workspace; open/combine PDF, <code>.gapdf</code>, <code>.docx</code>, <code>.xlsx</code>/<code>.xlsm</code>/<code>.xls</code>/<code>.csv</code>, or New Blank Document</td>
 </tr>
 <tr>
 <td><strong>Workspaces</strong></td>
-<td>Editor (annotate + fill) vs Form (design fields)</td>
+<td>Editor (annotate + fill) vs Form (design &amp; auto-detect fields)</td>
+</tr>
+<tr>
+<td><strong>Annotations</strong></td>
+<td>Text, Edit/Stamp, Highlight (<code>H</code>), Erase Area (<code>W</code>), Redact (<code>D</code>), Rect/Circle/Line/Arrow/Pen, Rubber Stamps (<code>K</code>), Tables, Snip &amp; Move (<code>S</code>), Snip to JPEG (<code>J</code>), saved Signatures (<code>N</code>)</td>
+</tr>
+<tr>
+<td><strong>Search &amp; layout</strong></td>
+<td>Find in Document (<code>Ctrl+F</code>) with Highlight All / Redact All; Page Numbers, Headers/Footers, Logo &amp; Watermark; Zoom Fit &amp; Jump to Page (<code>Ctrl+G</code>)</td>
+</tr>
+<tr>
+<td><strong>Pages &amp; optimize</strong></td>
+<td>Rotate, Duplicate, Bulk Delete, Extract/Split to folder/ZIP or Combine; client-side Reduce File Size (Mini-MRC Smart B&amp;W + Color Patches)</td>
 </tr>
 <tr>
 <td><strong>Fillable forms</strong></td>
-<td>Designer shells; export re-embeds AcroForms; sticky geometry</td>
+<td>Designer shells, offline Auto-detect Form Fields, shared field IDs, re-embedded AcroForms with sticky geometry</td>
 </tr>
 <tr>
 <td><strong>Passwords</strong></td>
@@ -252,19 +273,19 @@ set GAPDF_SVC_PORT=27991</code></pre>
 </tr>
 <tr>
 <td><strong>History</strong></td>
-<td>Undo / redo (command pattern)</td>
+<td>Undo / redo (command pattern with overlay chrome rebinding)</td>
 </tr>
 <tr>
 <td><strong>OCR</strong></td>
-<td>Tesseract.js offline; <strong>active tab only</strong></td>
+<td>Tesseract.js offline; <strong>active tab only</strong>; embeds searchable text on Save PDF</td>
 </tr>
 <tr>
 <td><strong>Project save</strong></td>
-<td>Real PDF + appended gzip JSON (<code>.gapdf</code>)</td>
+<td>Real PDF + catalog <code>/GAProject</code> schema &amp; seal (with legacy trailer fallback) (<code>.gapdf</code>)</td>
 </tr>
 <tr>
 <td><strong>Final PDF</strong></td>
-<td>Flatten annotations; keep fields fillable; optional encrypt</td>
+<td>Flatten annotations + erase covered text behind whiteout/blackout boxes; keep fields fillable; optional encrypt</td>
 </tr>
 <tr>
 <td><strong>PWA</strong></td>
@@ -328,9 +349,9 @@ powershell -ExecutionPolicy Bypass -File .\tools\render-docs.ps1 -Clean</code></
 <p>Do <strong>not</strong> hand-edit files under **<code>DOCs/</code>** if you plan to re-run the renderer — <code>-Clean</code> regenerates that tree from Markdown.</p>
 <h2>Versioning</h2>
 <ul>
-<li>Product / package: **<code>VERSION</code><strong> and this README (semver </strong>1.5.14**).  </li>
+<li>Product / package: **<code>VERSION</code><strong> and this README (semver </strong>1.6.10**).  </li>
 <li>Browser cache-bust: <code>app/config.js</code> → <code>version</code> (may include a short slug after the numbers).  </li>
-<li>Title bar shows the numeric part only (e.g. <code>GA PDF Editor 1.5.14</code>).</li>
+<li>Title bar shows the numeric part only (e.g. <code>GA PDF Editor 1.6.10</code>).</li>
 <li>Stamp helpers: <code>tools\sync-version.ps1</code> (then re-runs <code>tools\render-docs.ps1</code>).</li>
 </ul>
   </article>

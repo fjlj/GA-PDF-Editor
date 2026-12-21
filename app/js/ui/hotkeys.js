@@ -32,12 +32,13 @@ window.HELP_SECTIONS = [
             { action: "Form: Checkbox", keys: "C" },
             { action: "Form: Radio button", keys: "R" },
             { action: "Form: Dropdown", keys: "D" },
-            { action: "Form: Signature field", keys: "G" },
+            { action: "Form: Signature (name line)", keys: "G" },
             { action: "Place / size a field", keys: "Click-drag on page" },
             { action: "Resize selected field", keys: ["Corner handle", "W / H"] },
             { action: "Edit dropdown choices", keys: "Options… on field" },
             { action: "Radio group", keys: "Same name + unique values" },
-            { action: "Export fillable PDF", keys: "File → Save PDF" }
+            { action: "Save PDF (flattened)", keys: "File → Save PDF (.pdf)" },
+            { action: "Export Project (re-editable)", keys: "Ctrl + S · File → Export Project (.gapdf)" }
         ]
     },
     {
@@ -50,10 +51,18 @@ window.HELP_SECTIONS = [
             { action: "Rectangle", keys: "R" },
             { action: "Circle / Ellipse", keys: "O" },
             { action: "Line", keys: "L" },
+            { action: "Arrow", keys: "A" },
+            { action: "Pen / Ink (freehand)", keys: "P" },
             { action: "Redact (select text)", keys: "D" },
+            { action: "Highlight (select text)", keys: "H" },
+            { action: "Erase Area (locked background match)", keys: "W" },
             { action: "Snip & Move", keys: "S" },
+            { action: "Snip to JPEG", keys: "J" },
             { action: "Table / Grid", keys: "G" },
             { action: "Insert image", keys: "I" },
+            { action: "Insert signature (saved stamp if any)", keys: "N" },
+            { action: "Change saved signature", keys: "Shift + N" },
+            { action: "Rubber stamp / Date", keys: "K" },
             { action: "Edit / Stamp (vacuum)", keys: "E" }
         ]
     },
@@ -65,10 +74,14 @@ window.HELP_SECTIONS = [
             { action: "X-Ray (see through layers)", keys: "X" },
             { action: "Delete selection", keys: ["Del", "Backspace"] },
             { action: "Clone selection", keys: "Alt + Drag" },
-            { action: "Bring forward", keys: "]" },
-            { action: "Send backward", keys: "[" },
-            { action: "Lock aspect ratio", keys: "Shift + Drag" },
-            { action: "Snap to center / edges", keys: "Ctrl + Drag" },
+            { action: "Copy selection", keys: "Ctrl + C" },
+            { action: "Paste at cursor", keys: "Ctrl + V" },
+            { action: "New objects land on top", keys: "(auto max z + 1)" },
+            { action: "Bring to front", keys: "]" },
+            { action: "Send backward one step", keys: "[" },
+            { action: "Lock aspect / axis while drag", keys: "Shift + Drag" },
+            { action: "Snap edges / abut (default)", keys: "Drag near edges" },
+            { action: "Free move (no snap)", keys: "Ctrl + Drag" },
             { action: "Nudge 1px (undo coalesces)", keys: "Arrow keys" },
             { action: "Nudge 10px", keys: "Shift + Arrow" }
         ]
@@ -79,7 +92,11 @@ window.HELP_SECTIONS = [
         tone: "slate",
         rows: [
             { action: "Zoom in / out", keys: ["Ctrl + Scroll", "+", "−"] },
-            { action: "Scroll page", keys: "Mouse wheel" }
+            { action: "Fit page width / whole page", keys: ["0", "Shift + 0"] },
+            { action: "Jump to page", keys: "Ctrl + G" },
+            { action: "Find in document", keys: "Ctrl + F" },
+            { action: "Scroll page vertically", keys: "Mouse wheel" },
+            { action: "Scroll page horizontally", keys: ["Shift + Scroll", "Ctrl + Shift + Scroll"] }
         ]
     },
     {
@@ -89,7 +106,8 @@ window.HELP_SECTIONS = [
         rows: [
             { action: "Undo", keys: "Ctrl + Z" },
             { action: "Redo", keys: ["Ctrl + Y", "Ctrl + Shift + Z"] },
-            { action: "Save project (.gapdf)", keys: "Ctrl + S" }
+            { action: "Export project (.gapdf)", keys: "Ctrl + S" },
+            { action: "Print document", keys: "Ctrl + P" }
         ]
     },
     {
@@ -100,9 +118,9 @@ window.HELP_SECTIONS = [
             { action: "Marquee select", keys: "Drag in Pointer mode" },
             { action: "Text vacuum (stamp)", keys: "Drag in Edit mode" },
             { action: "Redact selected text", keys: "Drag or click in Redact" },
+            { action: "Highlight selected text", keys: "Drag or click in Highlight" },
             { action: "Cut canvas snippet", keys: "Drag in Snip mode" },
-            { action: "Copy canvas snippet", keys: "Alt + Drag in Snip" },
-            { action: "Toggle pixelated render", keys: "Toolbar → Smoothing" }
+            { action: "Copy canvas snippet", keys: "Alt + Drag in Snip" }
         ]
     }
 ];
@@ -192,6 +210,26 @@ window.renderHelpModal = function () {
         </div>`;
 };
 
+window.resolveHowToHref = function () {
+    const path = String(location.pathname || "").replace(/\\/g, "/");
+    // Packaged layouts serve the app from .../app/index.html with docs/ next to app/.
+    if (/\/app\/(?:index\.html)?$/i.test(path)) return "../docs/index.html";
+    return "docs/index.html";
+};
+
+window.openHowToDoc = function (ev) {
+    if (ev) ev.preventDefault();
+    const wv = window.chrome && window.chrome.webview;
+    if (window.__GA_SHELL__ === "webview2" && wv) {
+        try {
+            wv.postMessage({ type: "open-docs" });
+            return;
+        } catch (_) { /* fall through to a normal tab */ }
+    }
+    const href = window.resolveHowToHref();
+    window.open(href, "_blank", "noopener");
+};
+
 document.getElementById("helpBtn").addEventListener("click", () => {
     const m = APP.DOM.helpModal;
     if (m.style.display === "flex") m.style.display = "none";
@@ -206,5 +244,6 @@ document.getElementById("closeHelpBtn").addEventListener("click", () => {
 
 const helpHowToLink = document.getElementById("helpHowToLink");
 if (helpHowToLink) {
-    helpHowToLink.setAttribute("href", "docs/dev/HOW-TO.html");
+    helpHowToLink.setAttribute("href", window.resolveHowToHref());
+    helpHowToLink.addEventListener("click", window.openHowToDoc);
 }

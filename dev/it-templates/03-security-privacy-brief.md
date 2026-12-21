@@ -1,7 +1,7 @@
 # GA PDF Editor — Security & privacy brief
 
 **Audience:** Security / compliance / IT risk  
-**Product version:** [e.g. 1.5.4]  
+**Product version:** [e.g. 1.6.10]  
 **Date:** [YYYY-MM-DD]  
 **Classification of this brief:** [Internal]
 

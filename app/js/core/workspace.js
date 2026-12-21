@@ -16,19 +16,44 @@
     let seq = 0;
     let bootstrapped = false;
     let persistTimer = null;
-    // One queue for open/restore so they don't play chicken mid-render
+    /** Serializes restore + multi-file open so they cannot interleave mid-render. */
     let opChain = Promise.resolve();
     let startupOpenCount = 0;
     let startupOpenWaiters = [];
-    // Snapshot of "what was open last time" for the Restore bar.
-    // Do NOT re-read IDB after open — open's persist rewrites history and Restore
-    // becomes "duplicate of the file you just opened." Classic.
+    /**
+     * Frozen previous-session payload for the restore bar.
+     * Must not re-read IDB on Restore — a startup open's schedulePersist() would
+     * overwrite workspace-v1 with only the newly opened file (→ "duplicate" restore).
+     */
     let pendingRestorePayload = null;
-    // While true: hands off workspace-v1 in IDB (freeze the past until Restore/Dismiss)
+    /** While true, persistSession will not overwrite the frozen prior session in IDB. */
     let sessionPersistHold = false;
 
-    function runSerialized(fn) {
-        const run = opChain.then(() => fn());
+    function withTimeout(promise, ms, fallbackValue) {
+        let timer = null;
+        return Promise.race([
+            Promise.resolve(promise).finally(() => {
+                if (timer) clearTimeout(timer);
+            }),
+            new Promise((resolve) => {
+                timer = setTimeout(() => resolve(fallbackValue), ms);
+            })
+        ]);
+    }
+
+    function runSerialized(fn, opts) {
+        const waitMs = opts && Number(opts.maxWaitMs) > 0 ? Number(opts.maxWaitMs) : 0;
+        const gate = waitMs > 0
+            ? Promise.race([
+                opChain.catch(() => {}),
+                new Promise((resolve) => setTimeout(() => {
+                    console.warn("[workspace] opChain wait exceeded " + waitMs + "ms; proceeding with interactive op");
+                    resolve();
+                }, waitMs))
+            ])
+            : opChain;
+        const run = gate.then(() => fn());
+        // Keep the chain alive even if a step fails
         opChain = run.catch((e) => {
             console.warn("[workspace] serialized op failed", e);
         });
@@ -66,11 +91,16 @@
         return stripName(name || "").toLowerCase();
     }
 
+    /**
+     * Live open documents (for de-duping restore vs files just launched).
+     * @returns {{ names: Set<string>, handles: FileSystemFileHandle[] }}
+     */
     function openDocFingerprints() {
         const names = new Set();
         const handles = [];
         docs.forEach((d) => {
             if (!d) return;
+            // Skip empty untitled shells
             if (pageCountIn(d.viewer) === 0 && isPlaceholderName(d.title || d.pdfName)) return;
             const n = normalizeDocName(d.pdfName || d.title);
             if (n && !isPlaceholderName(n)) names.add(n);
@@ -100,6 +130,10 @@
         return false;
     }
 
+    /**
+     * Drop prior-session tabs that are already open (e.g. user re-opened the
+     * same PDF via "Open with" — no need to offer restoring a duplicate).
+     */
     async function filterPayloadExcludingOpen(payload) {
         if (!payload || !Array.isArray(payload.tabs)) return payload;
         const open = openDocFingerprints();
@@ -121,6 +155,7 @@
     function releaseSessionPersistHold() {
         sessionPersistHold = false;
         pendingRestorePayload = null;
+        // Write the live workspace now that the user decided
         schedulePersist();
     }
 
@@ -144,6 +179,7 @@
                 settled = true;
                 resolve(startupOpenCount);
             };
+            // If host already delivered files, resolve on next microtask after they can start
             if (startupOpenCount > 0) {
                 setTimeout(finish, 50);
                 return;
@@ -151,6 +187,7 @@
             const timer = setTimeout(finish, budget);
             startupOpenWaiters.push(() => {
                 clearTimeout(timer);
+                // Give the open a moment to claim the empty tab before restore
                 setTimeout(finish, 80);
             });
         });
@@ -170,7 +207,6 @@
      * @property {number} savePoint
      * @property {string} workspaceMode
      * @property {string} currentMode
-     * @property {boolean} isPixelated
      * @property {object|null} sourcePdfBuffers snapshot ref (shared map ok)
      * @property {boolean} dirty
      */
@@ -227,7 +263,7 @@
         }
         doc.zoom = global.currentZoom || doc.zoom || defaultZoom();
 
-        // Real filenames stick. Empty shells stay Untitled — not the fake "document.pdf" cosplay.
+        // Prefer a real live filename; empty shells stay Untitled (not "document.pdf").
         const live = global.currentPdfName;
         if (live && !isPlaceholderName(live)) {
             doc.pdfName = live;
@@ -248,7 +284,6 @@
         if (global.APP) {
             doc.workspaceMode = global.APP.workspaceMode || "editor";
             doc.currentMode = global.APP.currentMode || "select";
-            doc.isPixelated = !!global.APP.isPixelated;
         }
         doc.dirty = isDocDirty(doc);
     }
@@ -278,8 +313,10 @@
             || s === "document.gapdf";
     }
 
-    // "Spare" = secret empty pane so APP.DOM.viewer always has a home.
-    // Not a real tab until content lands or it's the only thing left.
+    /**
+     * Bootstrap / ensureActiveDocument shells: real pane for APP.DOM.viewer, but not a
+     * user-facing tab while other documents exist. Cleared when content is loaded.
+     */
     function isSpareShell(doc) {
         return !!(doc && doc.spare);
     }
@@ -289,12 +326,14 @@
         return pageCountIn(doc.viewer) === 0 && !doc.fileHandle;
     }
 
-    // Tab bar guest list: real tabs always. Spares only when flying solo.
+    /** Show in tab bar: always for real/content tabs; spare only when it's the sole doc. */
     function isTabVisible(doc) {
         if (!doc) return false;
         if (!isSpareShell(doc)) return true;
+        // Spare empty shell: only visible when no other non-spare (or content) tabs exist
         if (!isEmptyShell(doc)) {
-            doc.spare = false; // grew up — has pages now
+            // Content landed in spare — promote to normal tab
+            doc.spare = false;
             return true;
         }
         let others = 0;
@@ -305,6 +344,7 @@
         return others === 0;
     }
 
+    /** Mark spare as a normal doc once it has a real name or pages. */
     function promoteIfNeeded(doc) {
         if (!doc || !doc.spare) return;
         if (!isEmptyShell(doc) || (doc.pdfName && !isPlaceholderName(doc.pdfName))) {
@@ -344,7 +384,6 @@
         if (global.APP) {
             global.APP.workspaceMode = doc.workspaceMode || "editor";
             global.APP.currentMode = doc.currentMode || "select";
-            global.APP.isPixelated = !!doc.isPixelated;
             global.APP.activeOverlay = null;
             if (global.APP.multiSelectedItems) global.APP.multiSelectedItems.clear();
         }
@@ -383,6 +422,10 @@
         activeId = doc.id;
         renderTabBar();
         updateDocumentTitle();
+        const fb = document.getElementById("findBar");
+        if (fb && fb.style.display !== "none" && typeof global.runFindInDocument === "function") {
+            global.runFindInDocument();
+        }
         schedulePersist();
 
         // After restore/switch: repair missing form shells (project re-apply or native import)
@@ -419,8 +462,9 @@
     }
 
     /**
-     * Mint a document pane. spare:true = invisible workspace anchor (not a cosplay tab).
-     * @param {{ title?: string, fileHandle?: *, activate?: boolean, spare?: boolean }} [opts]
+     * Create a new document pane (empty). Does not activate unless activate=true.
+     * @param {{ title?: string, fileHandle?: FileSystemFileHandle|null, activate?: boolean, spare?: boolean }} [opts]
+     *   spare:true = internal empty shell (hidden tab unless it's the only doc)
      */
     function createDocument(opts = {}) {
         const id = uid();
@@ -433,12 +477,14 @@
         workspaceRoot().appendChild(viewer);
 
         /** @type {DocRecord} */
+        const initialTitle = stripName(opts.title || "Untitled");
         const doc = {
             id,
-            title: stripName(opts.title || "Untitled"),
+            title: initialTitle,
             viewer,
             zoom: defaultZoom(),
             scrollTop: 0,
+            // Empty shells stay "Untitled" — reserve real names for loaded files
             pdfName: (opts.title && !isPlaceholderName(opts.title)) ? opts.title : (opts.title || "Untitled"),
             fileHandle: opts.fileHandle || null,
             sourcePath: opts.sourcePath || null,
@@ -447,14 +493,14 @@
             savePoint: 0,
             workspaceMode: "editor",
             currentMode: "select",
-            isPixelated: false,
             sourcePdfBuffers: null,
             dirty: false,
-            spare: !!opts.spare // hidden until useful (or until it's lonely)
+            // Internal workspace anchor — not shown in tab bar when other docs exist
+            spare: !!opts.spare
         };
         docs.set(id, doc);
 
-        // Soft cap — oldest tab walks the plank
+        // Enforce max tabs (tabbed only)
         if (tabbed() && docs.size > maxTabs()) {
             const oldest = docs.keys().next().value;
             if (oldest && oldest !== id) {
@@ -473,9 +519,13 @@
         return doc;
     }
 
-    // Always have *somewhere* to put pixels. Reuse spare if we can.
+    /**
+     * Ensure at least one document exists and is active (for single-canvas ops).
+     * Prefer reusing a spare empty shell over minting another visible tab.
+     */
     function ensureActiveDocument() {
         if (activeDoc()) return activeDoc();
+        // Prefer an existing spare empty shell
         let spare = null;
         docs.forEach((d) => {
             if (!spare && isSpareShell(d) && isEmptyShell(d)) spare = d;
@@ -494,15 +544,23 @@
         applyDoc(docs.get(id));
     }
 
-    // Close focus: right neighbor first, else left. Browser/VS Code vibes.
-    // (Old code grabbed Map.first → often a hidden spare → blank screen. Nope.)
+    /**
+     * After closing `closedId`, pick the next focus target:
+     * prefer the tab to the right, else the tab to the left (browser/IDE style).
+     * Prefers non-spare docs when both neighbors are available... order alone decides;
+     * spare shells are still valid if they're the only neighbor.
+     * @param {string} closedId
+     * @param {string[]} orderedIds before deletion
+     */
     function neighborDocId(closedId, orderedIds) {
         const ids = Array.isArray(orderedIds) ? orderedIds : Array.from(docs.keys());
         const idx = ids.indexOf(closedId);
         if (idx < 0) {
             return ids.find((i) => i !== closedId) || null;
         }
+        // Right first
         if (idx + 1 < ids.length) return ids[idx + 1];
+        // Then left
         if (idx - 1 >= 0) return ids[idx - 1];
         return null;
     }
@@ -528,11 +586,15 @@
         const wasActive = id === activeId;
         if (wasActive) stashActive();
 
-        // Order BEFORE delete — Map insertion ≈ tab strip order
+        // Capture tab order BEFORE delete (Map insertion order = tab order)
         const orderedIds = Array.from(docs.keys());
         const focusId = wasActive ? neighborDocId(id, orderedIds) : null;
 
+        // Drop page DOM + buffers tied only to this viewer
         if (doc.viewer && doc.viewer.parentNode) {
+            if (doc.viewer.id && global.GaProcessor && typeof global.GaProcessor.clearPreservedNodesForParent === "function") {
+                global.GaProcessor.clearPreservedNodesForParent(doc.viewer.id);
+            }
             doc.viewer.parentNode.removeChild(doc.viewer);
         }
         forgetDocBytes(id);
@@ -543,10 +605,11 @@
             if (focusId && docs.has(focusId)) {
                 applyDoc(docs.get(focusId));
             } else if (docs.size > 0) {
+                // Fallback: first remaining (shouldn't hit if neighbor logic is sound)
                 const fallback = docs.keys().next().value;
                 if (fallback) applyDoc(docs.get(fallback));
             } else if (!opts.forceEmpty) {
-                // Last tab closed → quiet spare so tools still have a canvas
+                // Internal spare only — hidden tab until it's the sole document
                 createDocument({ title: "Untitled", activate: true, spare: true });
             } else if (global.APP && global.APP.DOM) {
                 global.APP.DOM.viewer = null;
@@ -611,7 +674,7 @@
         for (const id of ids) {
             await closeDocument(id, { skipConfirm: true, forceEmpty: true });
         }
-        // Close-all still needs a canvas hideout
+        // Leave one internal spare shell (hidden unless sole doc)
         if (docs.size === 0) {
             createDocument({ title: "Untitled", activate: true, spare: true });
         }
@@ -643,7 +706,8 @@
                 : (sourcePath ? String(sourcePath) : "");
             doc.sourcePath = p || null;
         }
-        promoteIfNeeded(doc); // real name? you're a real tab now
+        // Real file name / content → no longer a hidden spare shell
+        promoteIfNeeded(doc);
         if (doc.id === activeId) updateDocumentTitle();
         renderTabBar();
         schedulePersist();
@@ -678,7 +742,7 @@
         bar.setAttribute("role", "tablist");
         bar.setAttribute("aria-label", "Open documents");
 
-        // Spares crash the party only when they're the only guest
+        // Spare empty shells stay off the tab bar while real docs exist
         docs.forEach((doc) => {
             if (!isTabVisible(doc)) return;
 
@@ -718,7 +782,7 @@
             bar.appendChild(tab);
         });
 
-        // "+" = user asked for a real empty tab (visible). Not a sneaky spare.
+        // New tab button — explicit user empty tab (visible, not spare)
         const add = document.createElement("button");
         add.type = "button";
         add.className = "doc-tab-add";
@@ -731,11 +795,11 @@
         bar.appendChild(add);
     }
 
-    // === Session persistence ===
+    // --- Session persistence ---
 
     function schedulePersist() {
         if (!sessionOn() || !global.GaIdb) return;
-        // Restore bar is up — leave the frozen past alone
+        // Do not clobber the frozen prior session while Restore/Dismiss is pending
         if (sessionPersistHold) return;
         if (persistTimer) clearTimeout(persistTimer);
         persistTimer = setTimeout(() => {
@@ -790,12 +854,13 @@
     async function persistSession() {
         if (!sessionOn() || !global.GaIdb) return;
         if (sessionPersistHold) {
-            return; // frozen session still on ice
+            // Keep prior-session metadata + blob keys intact until Restore/Dismiss
+            return;
         }
         stashActive();
         const store = global.GaIdb.sessionStore();
         const key = cfg("sessionStoreKey", "workspace-v1");
-        // Spares/empties don't get a seat on the time machine
+        // Never persist spare/empty shells — hard-refresh only rehydrates real docs
         const tabDocs = Array.from(docs.values()).filter(
             (d) => (pageCountIn(d.viewer) > 0 || d.fileHandle) && !isSpareShell(d)
         );
@@ -807,7 +872,9 @@
                 title: d.title,
                 pdfName: d.pdfName,
                 zoom: d.zoom,
+                // FileSystemFileHandle is structured-cloneable into IDB (when present)
                 fileHandle: d.fileHandle || null,
+                // PDF bytes cached separately under blobKey (see rememberDocBytes)
                 blobKey: d.blobKey || (pageCountIn(d.viewer) > 0 ? blobKeyFor(d.id) : null),
                 hasContent: pageCountIn(d.viewer) > 0,
                 sourcePath: d.sourcePath || null
@@ -828,7 +895,7 @@
 
     /**
      * Show Restore/Dismiss bar for a frozen prior session.
-     * @param {object} [payloadOverride]
+     * @param {object} [payloadOverride] prefer frozen snapshot over a live IDB read
      */
     async function maybeOfferSessionRestore(payloadOverride) {
         if (!sessionOn() || !tabbed() || !global.GaIdb) return;
@@ -841,15 +908,17 @@
         payload = cloneSessionPayload(payload);
         if (!payload) return;
 
-        // Re-opened the same file? No "Restore 1" duplicate cosplay please
+        // Don't offer to restore tabs the user already just opened (same file → noise + duplicate)
         payload = await filterPayloadExcludingOpen(payload);
 
         const n = countRestorableTabs(payload);
         if (n === 0) {
+            // Nothing left that isn't already open — drop hold so live session can persist
             releaseSessionPersistHold();
             return;
         }
 
+        // Freeze so Restore always uses *this* session, not a later overwrite
         pendingRestorePayload = payload;
         sessionPersistHold = true;
 
@@ -894,7 +963,8 @@
             bar.remove();
             yes.disabled = true;
             no.disabled = true;
-            // Soft toast only — multi-page restore streams like a normal open. No disco dim.
+            // Soft gate + toast only (no full-screen dim) so multi-page restores
+            // stream pages like a normal open; save/print still blocked.
             let ownsGate = false;
             try {
                 if (typeof global.beginDocGate === "function") {
@@ -919,7 +989,8 @@
         no.addEventListener("click", () => {
             stopRestoreBarTimer();
             bar.remove();
-            releaseSessionPersistHold(); // keep only what they just opened
+            // User keeps only what they just opened; allow session to update
+            releaseSessionPersistHold();
         });
         bar.addEventListener("pointerenter", stopRestoreBarTimer);
         bar.addEventListener("pointerleave", armRestoreBarTimer);
@@ -949,6 +1020,7 @@
             return false;
         }
 
+        // Prefer explicit / frozen payload (startup open must not replace prior session)
         let payload = opts.payload || pendingRestorePayload || null;
         if (!payload) {
             payload = await readSessionPayloadFromIdb();
@@ -956,8 +1028,10 @@
         payload = cloneSessionPayload(payload);
         if (!payload || !Array.isArray(payload.tabs) || payload.tabs.length === 0) return false;
 
+        // Skip tabs already open (re-open same file must not create a twin)
         payload = await filterPayloadExcludingOpen(payload);
 
+        // Restorable = has handle and/or cached PDF bytes
         const restorable = payload.tabs.filter(
             (t) => t && (t.fileHandle || t.blobKey || t.hasContent)
         );
@@ -966,10 +1040,9 @@
         const store = global.GaIdb.sessionStore();
         let restored = 0;
         let needsGesture = false;
-        /** @type {Map<string, string>} */
+        /** @type {Map<string, string>} old session tab id → new live doc id */
         const idMap = new Map();
         let lastRestoredId = null;
-        const alreadyOpenIds = new Set(Array.from(docs.keys()));
 
         for (const t of restorable) {
             try {
@@ -977,17 +1050,22 @@
                 let handle = t.fileHandle || null;
                 let title = t.title || t.pdfName || "document.pdf";
 
+                // 1) Prefer live file handle (fresh bytes from disk)
                 if (handle && typeof handle.getFile === "function") {
                     let perm = "granted";
                     if (handle.queryPermission) {
-                        perm = await handle.queryPermission({ mode: "read" });
+                        try {
+                            perm = await withTimeout(handle.queryPermission({ mode: "read" }), 2000, "prompt");
+                        } catch (_) {
+                            perm = "denied";
+                        }
                     }
                     if (perm !== "granted") {
+                        // Only requestPermission when triggered by an explicit user gesture (Restore button).
+                        // Calling requestPermission during startup without a gesture can hang in PWAs.
                         if (opts.forcePrompt && handle.requestPermission) {
-                            perm = await handle.requestPermission({ mode: "read" });
-                        } else if (!opts.forcePrompt && handle.requestPermission) {
                             try {
-                                perm = await handle.requestPermission({ mode: "read" });
+                                perm = await withTimeout(handle.requestPermission({ mode: "read" }), 15000, "denied");
                             } catch (_) {
                                 perm = "denied";
                             }
@@ -995,9 +1073,11 @@
                     }
                     if (perm === "granted") {
                         try {
-                            const file = await handle.getFile();
-                            arrayBuffer = await file.arrayBuffer();
-                            title = file.name || title;
+                            const file = await withTimeout(handle.getFile(), 5000, null);
+                            if (file) {
+                                arrayBuffer = await file.arrayBuffer();
+                                title = file.name || title;
+                            }
                         } catch (e) {
                             console.warn("[workspace] handle.getFile failed, trying blob cache", e);
                             arrayBuffer = null;
@@ -1007,6 +1087,7 @@
                     }
                 }
 
+                // 2) Fallback: PDF bytes cached in IndexedDB
                 const tryKeys = [t.blobKey, t.id ? blobKeyFor(t.id) : null].filter(Boolean);
                 for (let ki = 0; !arrayBuffer && ki < tryKeys.length; ki++) {
                     try {
@@ -1038,6 +1119,7 @@
                 if (t.id) idMap.set(t.id, doc.id);
                 lastRestoredId = doc.id;
 
+                // Re-key blob under new id if we created a fresh id
                 if (t.blobKey && t.id && doc.id !== t.id) {
                     doc.blobKey = blobKeyFor(doc.id);
                     try {
@@ -1050,6 +1132,7 @@
                 doc.pdfName = title;
                 setDocTitle(doc, title, handle, t.sourcePath || undefined);
 
+                // Soft toast only — never full-screen dim during restore
                 if (typeof global.setDocLoadStatus === "function") {
                     const label = title || "document";
                     global.setDocLoadStatus(
@@ -1057,11 +1140,13 @@
                     );
                 }
 
+                // Activate so history/thumbnails apply, but pin render to this doc's viewer
                 stashActive();
                 applyDoc(doc);
                 if (typeof global.renderPDF === "function") {
                     await global.renderPDF(arrayBuffer, false, { viewer: doc.viewer });
                 }
+                // Re-apply title after render (render/stash must not clobber it)
                 setDocTitle(doc, title, handle, t.sourcePath || undefined);
                 await rememberDocBytes(arrayBuffer, doc);
                 restored += 1;
@@ -1070,12 +1155,15 @@
             }
         }
 
+        // If nothing restored but handles need permission, surface the restore bar
         if (restored === 0 && needsGesture && !opts.forcePrompt) {
             return false;
         }
 
         if (restored > 0) {
-            // Spares stay put but invisible — no blank "document.pdf" tab cosplay
+            // Leave spare empty shells in place (hidden from tab bar) so we always
+            // have a pane anchor — no flash of Untitled/document.pdf tabs.
+            // Map old active id → new live id (createDocument always mints new ids)
             const wantOld = payload.activeId;
             const wantNew = (wantOld && idMap.get(wantOld)) || lastRestoredId;
             if (wantNew && docs.has(wantNew)) {
@@ -1083,6 +1171,7 @@
             } else if (lastRestoredId) {
                 activateDocument(lastRestoredId);
             }
+            // Ensure any pre-restore bootstrap shell is marked spare + stays empty-hidden
             docs.forEach((d) => {
                 if (isEmptyShell(d) && isPlaceholderName(d.title || d.pdfName)) {
                     d.spare = true;
@@ -1103,7 +1192,9 @@
         const list = Array.from(items || []).filter(Boolean);
         if (list.length === 0) return;
         noteStartupOpen(list.length);
-        return runSerialized(() => openFilesAsTabsUnlocked(items, opts));
+        // Never let a stalled background restore op deadlock an explicit user tab-open
+        const maxWaitMs = opts && opts.interactive ? 1500 : 10000;
+        return runSerialized(() => openFilesAsTabsUnlocked(items, opts), { maxWaitMs });
     }
 
     async function openFilesAsTabsUnlocked(items, opts = {}) {
@@ -1126,11 +1217,41 @@
         }).filter(Boolean);
 
         const total = normalized.length;
-        const showBusy = total > 1 && typeof global.showLoading === "function";
+        const hasConvertible = normalized.some((item) =>
+            (typeof global.needsPdfConversion === "function" && global.needsPdfConversion(item.file))
+            || (typeof global.isDocxFile === "function" && global.isDocxFile(item.file))
+        );
+        // Multi-file open/combine or DOCX/Excel conversion can take a while; block UI so users don't save early.
+        const showBusy = (total > 1 || hasConvertible) && typeof global.showLoading === "function";
 
         try {
+            if (hasConvertible) {
+                for (let i = 0; i < normalized.length; i++) {
+                    const item = normalized[i];
+                    if (typeof global.isDocxFile === "function" && global.isDocxFile(item.file) && typeof global.convertDocxToPdfFile === "function") {
+                        item.file = await global.convertDocxToPdfFile(item.file, {
+                            onProgress: (msg) => {
+                                if (typeof global.showLoading === "function") global.showLoading(msg);
+                            }
+                        });
+                        // Never bind a .docx handle/sourcePath to a converted PDF
+                        item.handle = null;
+                        item.sourcePath = "";
+                    } else if (typeof global.isExcelFile === "function" && global.isExcelFile(item.file) && typeof global.convertExcelToPdfFile === "function") {
+                        item.file = await global.convertExcelToPdfFile(item.file, {
+                            onProgress: (msg) => {
+                                if (typeof global.showLoading === "function") global.showLoading(msg);
+                            }
+                        });
+                        // Never bind an Excel handle/sourcePath to a converted PDF
+                        item.handle = null;
+                        item.sourcePath = "";
+                    }
+                }
+            }
+
             if (showBusy) {
-                global.showLoading(`Loading PDF 1 of ${total}…`);
+                global.showLoading(total > 1 ? `Loading file 1 of ${total}…` : `Loading ${normalized[0].file.name}…`);
             }
 
             if (!tabbed() || opts.replaceActive) {
@@ -1164,8 +1285,10 @@
                     doc = createDocument({ title: file.name, fileHandle: handle, activate: true, sourcePath: sourcePath || null });
                     setDocTitle(doc, file.name, handle, sourcePath || undefined);
                 }
+                // Pin this doc's viewer so a concurrent restore/switch cannot steal pages
                 await global.renderPDF(await file.arrayBuffer(), false, { viewer: doc.viewer });
                 setDocTitle(doc, file.name, handle, sourcePath || undefined);
+                // Ensure this tab is the one the user sees after open
                 if (doc.id !== activeId) {
                     activateDocument(doc.id);
                 }
@@ -1193,6 +1316,7 @@
                 const items = [];
                 for (const handle of launchParams.files) {
                     try {
+                        // Handles may be FileSystemFileHandle
                         if (handle && typeof handle.getFile === "function") {
                             const file = await handle.getFile();
                             items.push({ file, handle });
@@ -1308,9 +1432,9 @@
                 savePoint: (global.historyEngine && global.historyEngine.savePoint) || 0,
                 workspaceMode: (global.APP && global.APP.workspaceMode) || "editor",
                 currentMode: (global.APP && global.APP.currentMode) || "select",
-                isPixelated: !!(global.APP && global.APP.isPixelated),
                 sourcePdfBuffers: null,
                 dirty: false,
+                // Hidden until content is loaded or it's the only document
                 spare: true
             };
             docs.set(id, doc);
@@ -1329,7 +1453,8 @@
         applyConfigToChrome();
         initLaunchQueue();
 
-        // Freeze last session BEFORE any open can rewrite IDB. Blob keys stay valid.
+        // Freeze prior session *before* any startup open can schedulePersist()
+        // over it. Restore must use this snapshot (blob keys stay valid in IDB).
         let priorSession = null;
         if (tabbed() && sessionOn() && global.GaIdb) {
             try {
@@ -1343,19 +1468,26 @@
             }
         }
 
-        // Brief window for shell/launchQueue "open these files" before auto-restore.
-        // Race those and you get blank tabs with the wrong names. Party foul.
+        // --- Startup open window ---
+        // Let the desktop shell / launchQueue deliver "open this file" *before*
+        // silent session restore. Racing the two produced blank left tabs and
+        // wrong tab titles (pages rendered into the restored pane, name stuck).
         global.__GA_WORKSPACE_ACCEPTING_STARTUP_OPENS__ = true;
         global.dispatchEvent(new CustomEvent("ga-workspace-accepting-opens"));
 
+        // Short window for shell ready → open-files; extended if an open arrives.
         await waitForStartupOpens(350);
+
+        // Wait for any in-flight open (serialized) to finish before restore
         await opChain.catch(() => {});
 
         global.__GA_WORKSPACE_ACCEPTING_STARTUP_OPENS__ = false;
         const openedAtStartup = startupOpenCount > 0;
         const priorN = countRestorableTabs(priorSession);
 
-        // Opened via OS? Offer restore bar — don't silently dump last week's tabs under them.
+        // Session restore (tabbed + enabled only).
+        // If the user launched by opening a file, do NOT silent-restore old tabs
+        // under/over that open — offer a restore bar instead (using frozen payload).
         if (tabbed() && sessionOn()) {
             if (openedAtStartup) {
                 if (priorN > 0) {
@@ -1366,6 +1498,7 @@
                         releaseSessionPersistHold();
                     }
                 } else {
+                    // Nothing to restore — allow session to track the new open
                     sessionPersistHold = false;
                     pendingRestorePayload = null;
                     schedulePersist();
@@ -1380,6 +1513,7 @@
                     if (ok) {
                         schedulePersist();
                     } else if (priorN > 0) {
+                        // Needs gesture / partial — offer bar with frozen payload
                         await maybeOfferSessionRestore(priorSession);
                     }
                 } catch (e) {

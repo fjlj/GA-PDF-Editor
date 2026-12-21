@@ -144,6 +144,30 @@ window.renderPageAnnotationLayer = async function(pdf, page, pageNum, container,
 
         // Tag sections with field names / ids for import hide + delete cleanup
         window.tagNativeAnnotationSections(layerDiv, annotations, fingerprint);
+
+        // Sync native controls that share the same name within this document
+        if (!layerDiv.dataset.syncBound) {
+            layerDiv.dataset.syncBound = "1";
+            const syncNativeGroup = (e) => {
+                const ctrl = e.target;
+                if (!ctrl || !ctrl.name) return;
+                const tag = ctrl.tagName;
+                if (tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT") return;
+                if (ctrl.type === "radio" || ctrl.type === "button" || ctrl.type === "submit") return;
+                const scope = layerDiv.closest(".doc-viewer") || document;
+                const esc = (window.CSS && CSS.escape) ? CSS.escape(ctrl.name) : ctrl.name.replace(/"/g, '\\"');
+                scope.querySelectorAll(`.annotationLayer [name="${esc}"]`).forEach((sib) => {
+                    if (sib === ctrl) return;
+                    if (ctrl.type === "checkbox" && sib.type === "checkbox") {
+                        sib.checked = ctrl.checked;
+                    } else if (ctrl.type !== "checkbox" && sib.type !== "checkbox") {
+                        if (sib.value !== ctrl.value) sib.value = ctrl.value;
+                    }
+                });
+            };
+            layerDiv.addEventListener("input", syncNativeGroup);
+            layerDiv.addEventListener("change", syncNativeGroup);
+        }
     } catch (e) {
         console.warn("AnnotationLayer.render failed:", e);
         try { layerDiv.remove(); } catch (_) {}
@@ -727,6 +751,7 @@ window.collectImportableNativeFields = async function(pdf) {
                 readOnly: !!ann.readOnly,
                 nativeId: ann.id != null ? String(ann.id) : null,
                 pdfRect: (ann.rect && ann.rect.length >= 4) ? ann.rect.slice(0, 4) : null,
+                // 0 left, 1 center, 2 right — pdf-lib otherwise forces left
                 textAlign: (ann.textAlignment === 0 || ann.textAlignment === 1 || ann.textAlignment === 2)
                     ? ann.textAlignment : null,
                 maxLen: (ann.maxLen > 0) ? ann.maxLen : null,
@@ -756,9 +781,11 @@ window.importNativeFieldsAsOverlays = function(fields, opts = {}) {
     const scopeRoot = viewer;
 
     let count = 0;
-    const usedNames = new Set(
-        Array.from(scopeRoot.querySelectorAll(".formFieldOverlay")).map(el => el.dataset.fieldName)
-    );
+    const usedNameTypes = new Map();
+    scopeRoot.querySelectorAll(".formFieldOverlay").forEach(el => {
+        const nm = el.dataset.fieldName;
+        if (nm) usedNameTypes.set(nm, el.dataset.fieldType || "text");
+    });
 
     for (const f of fields) {
         let wrapper = scopeRoot.querySelector(
@@ -784,18 +811,20 @@ window.importNativeFieldsAsOverlays = function(fields, opts = {}) {
             ? window.sanitizeFormFieldName(f.fieldName)
             : String(f.fieldName || "field").replace(/\s+/g, "_");
 
-        // Radios share names; other types must be unique among non-radio overlays (this tab)
-        if (f.type !== "radio") {
+        // Same-type fields (text/checkbox/dropdown/radio) keep shared names so they auto-populate together;
+        // only disambiguate if a different field type or signature already claimed the name.
+        const normType = (f.type === "multiline") ? "text" : (f.type || "text");
+        if (normType === "signature" || (usedNameTypes.has(name) && usedNameTypes.get(name) !== normType)) {
             let base = name;
             let n = 2;
             while (
-                usedNames.has(name) ||
-                scopeRoot.querySelector(`.formFieldOverlay[data-field-name="${window.cssEscape(name)}"]`)
+                usedNameTypes.has(name) &&
+                (normType === "signature" || usedNameTypes.get(name) !== normType)
             ) {
                 name = base + "_" + (n++);
             }
         }
-        usedNames.add(name);
+        usedNameTypes.set(name, normType);
 
         const el = window.createFormFieldOverlay(container, {
             type: f.type,

@@ -23,4 +23,4 @@ These are **templates**, not policy. Copy into your own wiki / ServiceNow / Conf
 
 - Offline-first static web app + optional localhost SVC (`GA-PDF-Editor-SVC.exe`)
 - Document bytes stay on the client; no app-side upload to a vendor cloud
-- Stack: HTML/CSS/vanilla JS, PDF.js, pdf-lib, QPDF WASM, Tesseract.js, html2canvas
+- Stack: HTML/CSS/vanilla JS, PDF.js, pdf-lib, QPDF WASM, Tesseract.js, html2canvas, JSZip, docx-preview

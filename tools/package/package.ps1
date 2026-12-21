@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
   Build a shippable zip: app + GA-PDF-Editor-SVC.exe + setup scripts (optional slim libs).
@@ -171,6 +171,8 @@ if (-not $IncludeFullLibs) {
     Write-Gitkeep (Join-Path $libRoot "pdfjs") "PDF.js + cmaps + standard_fonts (from pdfjs-dist)"
     Write-Gitkeep (Join-Path $libRoot "pdf-lib") "pdf-lib"
     Write-Gitkeep (Join-Path $libRoot "html2canvas") "html2canvas"
+    Write-Gitkeep (Join-Path $libRoot "jszip") "JSZip (split-pages ZIP & Excel import)"
+    Write-Gitkeep (Join-Path $libRoot "docx-preview") "docx-preview (offline DOCX import)"
     Write-Gitkeep (Join-Path $libRoot "tesseract") "tesseract.js + OCR language data"
     Write-Gitkeep (Join-Path $libRoot "qpdf") "qpdf WASM (password protect)"
 

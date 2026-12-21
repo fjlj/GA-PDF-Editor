@@ -12,10 +12,12 @@ window.disableXRayMode = function() {
 
 window.addEventListener("keydown", e => {
     const activeEl = document.activeElement;
-    const isTyping = activeEl.tagName === "INPUT" || activeEl.tagName === "TEXTAREA" || activeEl.isContentEditable;
-    const key = e.key.toLowerCase();
+    const tag = (activeEl && activeEl.tagName) ? activeEl.tagName : "";
+    const isTyping = tag === "INPUT" || tag === "TEXTAREA" || !!(activeEl && activeEl.isContentEditable);
+    // Some IME / browser synthetic events leave e.key undefined
+    const key = String(e.key || e.code || "").toLowerCase();
 
-    // ESCAPE KEY: Only handles modal closing and state clearing
+    // 1. ESCAPE KEY: Only handles modal closing and state clearing
     if (e.key === "Escape") {
         let closedAModal = false;
         for (const m of APP.DOM.modals) {
@@ -29,14 +31,20 @@ window.addEventListener("keydown", e => {
             if (window.disableXRayMode) window.disableXRayMode();
             return; 
         }
+        const findBar = document.getElementById("findBar");
+        if (findBar && findBar.style.display !== "none" && typeof window.closeFindBar === "function") {
+            window.closeFindBar();
+            return;
+        }
+        if (typeof window.closeZoomMenuPopover === "function") window.closeZoomMenuPopover();
         
-        // === General cleanup if no modal was open ===
+        // --- General cleanup if no modal was open ---
         
-        // Clear our new modular selections
+        // 1. Clear our new modular selections
         if (window.clearMultiSelection) window.clearMultiSelection();
         if (window.clearActiveOverlay) window.clearActiveOverlay(); 
         
-        // Your existing cleanup
+        // 2. Your existing cleanup
         window.hideGuides(); 
         if (window.disableXRayMode) window.disableXRayMode();
         
@@ -45,9 +53,12 @@ window.addEventListener("keydown", e => {
             if (window.updateToolModeSelectStyle) window.updateToolModeSelectStyle("select"); 
         }
         APP.currentMode = "select"; 
+        APP.pendingSignatureSrc = null;
+        APP.pendingSignatureDescent = null;
+        APP.pendingImageSrc = null;
         if (APP.DOM.viewer) APP.DOM.viewer.style.cursor = "default";
         
-        // Defocus text
+        // 3. Defocus text
         if (typeof isTyping !== 'undefined' && isTyping && activeEl) {
             activeEl.blur();
         } else if (document.activeElement && document.activeElement.isContentEditable) {
@@ -57,17 +68,23 @@ window.addEventListener("keydown", e => {
         return;
     }
 
-    // ZOOM CONTROLS: Now outside the escape dungeon!
-    if (!isTyping) {
+    // 2. ZOOM CONTROLS: Now outside the escape dungeon!
+    if (!isTyping && !e.ctrlKey && !e.metaKey && !e.altKey) {
         if (key === "=" || key === "+") { 
             e.preventDefault(); window.setZoom(window.currentZoom + APP.ZOOM_STEP); return; 
         }
         if (key === "-" || key === "_") { 
             e.preventDefault(); window.setZoom(window.currentZoom - APP.ZOOM_STEP); return; 
         }
+        if (key === "0" && typeof window.zoomFitWidth === "function") {
+            e.preventDefault(); window.zoomFitWidth(); return;
+        }
+        if ((e.key === ")" || (e.shiftKey && e.code === "Digit0")) && typeof window.zoomFitPage === "function") {
+            e.preventDefault(); window.zoomFitPage(); return;
+        }
     }
 
-    // TOOL Modes
+    // 3. TOOL MODES
     if (!isTyping && !e.ctrlKey && !e.metaKey && !e.altKey) {
         let newMode = null;
         if (key === "v") newMode = "select";
@@ -115,10 +132,34 @@ window.addEventListener("keydown", e => {
             if (key === "r") newMode = "rect";
             if (key === "o") newMode = "circle";
             if (key === "l") newMode = "line";
+            if (key === "a") newMode = "arrow";
+            if (key === "p") newMode = "pen";
             if (key === "d") newMode = "redact";
+            if (key === "h") newMode = "highlight";
+            if (key === "w") newMode = "erase";
             if (key === "s") newMode = "snip";
+            if (key === "j") newMode = "snip_jpeg";
             if (key === "g") newMode = "table";
+            if (key === "k") {
+                e.preventDefault();
+                if (typeof window.openStampModal === "function") window.openStampModal();
+                return;
+            }
             if (key === "i") { e.preventDefault(); document.getElementById("imageInput").click(); return; }
+            // N → stamp saved signature (or open picker). Shift+N always opens picker.
+            if (key === "n") {
+                e.preventDefault();
+                if (typeof window.beginSignatureStamp === "function") {
+                    window.beginSignatureStamp({ forceModal: !!e.shiftKey });
+                } else if (typeof window.openSignatureModalForStamp === "function") {
+                    window.openSignatureModalForStamp();
+                } else if (APP.DOM.sigModal) {
+                    APP.DOM.sigModal.style.display = "flex";
+                    const inp = document.getElementById("sigInput");
+                    if (inp) inp.focus();
+                }
+                return;
+            }
         }
 
         if (newMode && APP.currentMode !== newMode) {
@@ -134,7 +175,7 @@ window.addEventListener("keydown", e => {
         }
     }
     
-    // UNDO / REDO
+    // 4. UNDO / REDO
     if (!isTyping) {
         if ((e.ctrlKey || e.metaKey) && key === "z") { 
             e.preventDefault(); 
@@ -145,19 +186,65 @@ window.addEventListener("keydown", e => {
             e.preventDefault(); window.historyEngine.redo(); return; 
         }
     }
+
+    // 4b. COPY / PASTE overlays (processor CREATE_NODE) — before “no selection” guard
+    //     so Ctrl+V works with an empty selection. Skip when typing in fields.
+    if (!isTyping && (e.ctrlKey || e.metaKey) && !e.altKey) {
+        if (key === "c") {
+            const n = typeof window.copySelectedOverlays === "function"
+                ? window.copySelectedOverlays()
+                : 0;
+            if (n > 0) {
+                e.preventDefault();
+                return;
+            }
+            // nothing selected → let browser handle (e.g. text selection outside overlays)
+        }
+        if (key === "v") {
+            if (window.overlayClipboard && window.overlayClipboard.items
+                && window.overlayClipboard.items.length) {
+                e.preventDefault();
+                window.pasteOverlaysAtPointer();
+                return;
+            }
+        }
+    }
 	
-	// X-ray mode (before guards that early-return)
+	// ✨ 5. X-Ray Mode (MOVED UP to escape the early return guard!)
     if (e.key === "x" && !isTyping && !e.ctrlKey && !e.metaKey && !e.altKey) {
         APP.isXRayMode = !APP.isXRayMode; 
         if (APP.isXRayMode) document.body.classList.add("xray-mode"); 
         else document.body.classList.remove("xray-mode"); 
         return; // Stop here so it doesn't execute lower logic
     }
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && key === 'f') {
+        e.preventDefault();
+        const findBar = document.getElementById("findBar");
+        if (findBar && findBar.style.display !== "none" && typeof window.closeFindBar === "function") {
+            window.closeFindBar();
+        } else if (typeof window.openFindBar === "function") {
+            window.openFindBar();
+        }
+        return;
+    }
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && key === 'g') {
+        e.preventDefault();
+        if (typeof window.openZoomMenuPopover === "function") window.openZoomMenuPopover(true);
+        return;
+    }
     if ((e.ctrlKey || e.metaKey) && key === 's') {
         e.preventDefault(); // Stop the browser's default "Save Webpage" dialog
         window.exportProject();
+        return;
     }
-    // Object Manipulation
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && key === 'p') {
+        e.preventDefault(); // Route through printBtn() so #printArea is populated before print preview
+        if (typeof window.printBtn === "function") {
+            window.printBtn();
+        }
+        return;
+    }
+    // 6. OBJECT MANIPULATION (Delete / Layering)
     if (isTyping || (!APP.activeOverlay && APP.multiSelectedItems.size === 0)) return;
     
     if (e.key === "Delete" || e.key === "Backspace") {
@@ -215,85 +302,105 @@ window.addEventListener("keydown", e => {
     if (e.key === "]" || e.key === "[") {
         e.preventDefault(); 
         
-        // Establish context
+        // 1. Establish context (Find the page we are working on)
         const referenceEl = APP.multiSelectedItems.size > 0 ? Array.from(APP.multiSelectedItems)[0] : APP.activeOverlay;
         if (!referenceEl) return;
         
         const container = referenceEl.closest(".pageContainer");
         if (!container) return;
 
-        // Find the highest Z-index of ALL UNSELECTED items on this specific page
-        let highestOtherZ = 9; // Base below default 10
-        container.querySelectorAll('.overlayImg, .textOverlay, .shapeOverlay, .formFieldOverlay').forEach(el => {
+        const base = (window.GaProcessor && window.GaProcessor.OVERLAY_Z_BASE) || 10;
+        const stackSel = (window.GaProcessor && window.GaProcessor.OVERLAY_STACK_SELECTOR)
+            || ".overlayImg, .textOverlay, .shapeOverlay, .formFieldOverlay";
+        const readZ = (el) => {
+            const z = parseInt(el.style.zIndex, 10);
+            return Number.isFinite(z) ? z : base;
+        };
+
+        // Highest z among unselected stack peers (workspace-filtered)
+        let highestOtherZ = base - 1;
+        let lowestOtherZ = Infinity;
+        container.querySelectorAll(stackSel).forEach(el => {
             const isForm = el.classList.contains("formFieldOverlay");
             if (APP.workspaceMode === "form" && !isForm) return;
             if (APP.workspaceMode !== "form" && isForm) return;
             if (!APP.multiSelectedItems.has(el) && el !== APP.activeOverlay) {
-                const z = parseInt(el.style.zIndex) || 10;
+                const z = readZ(el);
                 if (z > highestOtherZ) highestOtherZ = z;
+                if (z < lowestOtherZ) lowestOtherZ = z;
             }
         });
+        if (lowestOtherZ === Infinity) lowestOtherZ = base;
 
-        // Group Z-Index Support
+        // 3. Group Z-Index Support
         if (APP.multiSelectedItems.size > 0) {
             const items = Array.from(APP.multiSelectedItems);
-            const beforeZ = items.map(el => el.style.zIndex || "10");
+            const beforeZ = items.map(el => String(readZ(el)));
             let actuallyChanged = false;
 
-            items.forEach((el, i) => {
-                let currentZ = parseInt(beforeZ[i]);
-                let newZ = currentZ;
+            // Preserve relative order within the group when jumping to front
+            const sorted = items.slice().sort((a, b) => readZ(a) - readZ(b));
+            if (e.key === "]") {
+                let next = highestOtherZ + 1;
+                sorted.forEach((el) => {
+                    const i = items.indexOf(el);
+                    const cur = readZ(el);
+                    if (cur !== next) {
+                        el.style.zIndex = String(next);
+                        actuallyChanged = true;
+                    }
+                    next++;
+                });
+            } else {
+                items.forEach((el) => {
+                    const cur = readZ(el);
+                    const newZ = Math.max(1, cur - 1);
+                    if (newZ !== cur) {
+                        el.style.zIndex = String(newZ);
+                        actuallyChanged = true;
+                    }
+                });
+            }
 
-                if (e.key === "]") {
-                    // Only increment if we haven't cleared the highest background object yet
-                    if (currentZ <= highestOtherZ) newZ = currentZ + 1;
-                } else if (e.key === "[") {
-                    // Never go below Z-index 1
-                    newZ = Math.max(1, currentZ - 1);
-                }
-
-                if (newZ !== currentZ) actuallyChanged = true;
-                el.style.zIndex = newZ;
-            });
-
-            // History only if z-order really changed
             if (actuallyChanged) {
                 const afterZ = items.map(el => el.style.zIndex);
                 if (window.GaProcessor) {
                     window.GaProcessor.commit(window.GaProcessor.build.zIndexGroup(
                         items.map((el, i) => ({ el, before: beforeZ[i], after: afterZ[i] })),
-                        "Change Group Layer Order"
+                        e.key === "]" ? "Bring Group Forward" : "Send Group Backward"
                     ));
                 }
             }
             return;
         }
 
-        // Single Item Z-Index
+        // 4. Single Item — ] bring to front (max+1), [ step back
         const target = APP.activeOverlay; 
         if (target) {
-            const beforeZ = target.style.zIndex || "10"; 
-            let currentZ = parseInt(beforeZ);
+            const beforeZ = String(readZ(target));
+            let currentZ = readZ(target);
             let newZ = currentZ;
 
             if (e.key === "]") {
-                if (currentZ <= highestOtherZ) newZ = currentZ + 1;
+                newZ = Math.max(base, highestOtherZ + 1);
             } else if (e.key === "[") {
                 newZ = Math.max(1, currentZ - 1);
             }
 
-            // History only if something changed
             if (newZ !== currentZ) {
-                target.style.zIndex = newZ;
+                target.style.zIndex = String(newZ);
                 if (window.GaProcessor) {
                     window.GaProcessor.commit(
-                        window.GaProcessor.build.zIndex(target, beforeZ, newZ, "Change Layer Order")
+                        window.GaProcessor.build.zIndex(
+                            target, beforeZ, String(newZ),
+                            e.key === "]" ? "Bring to Front" : "Send Backward"
+                        )
                     );
                 }
             }
         }
     }
-	// Arrow nudge (coalesce into one history entry per burst)
+	// ✨ 7. ARROW KEY NUDGING (coalesced history — one commit per nudge burst)
     if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key)) {
         if (APP.activeOverlay || APP.multiSelectedItems.size > 0) {
             e.preventDefault(); // Stop the whole page from scrolling!
@@ -365,11 +472,11 @@ window.addEventListener("keydown", e => {
     }
 });
 
-// ========================================
+// ---------------------------------------------------------------------------
 // Nudge history coalescing
 // keydown → cancel pending timer + apply move + capture "before" once
 // keyup   → start short timeout; if it fires (no more arrows), COMMIT_TRANSFORM
-// ========================================
+// ---------------------------------------------------------------------------
 (function initNudgeHistoryCoalesce() {
     const COMMIT_MS = 320;
     /** @type {Map<string, { el: Element, before: object }>|null} */

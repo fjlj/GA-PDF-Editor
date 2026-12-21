@@ -3,7 +3,7 @@
 **Owner:** [Team / person]  
 **Date:** [YYYY-MM-DD]  
 **Target environment:** [Lab | Pilot | Production]  
-**Package version:** [e.g. 1.5.4]
+**Package version:** [e.g. 1.6.10]
 
 Use this to decide whether the app fits your org and what must be true before users get it.
 

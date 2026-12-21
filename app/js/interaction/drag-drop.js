@@ -35,10 +35,15 @@ window.addEventListener("dragleave", e => {
 
 function isPdfLikeFile(file) {
     if (!file) return false;
+    if (typeof window.isSupportedImportFile === "function") {
+        return window.isSupportedImportFile(file);
+    }
     const lower = String(file.name || "").toLowerCase();
     return file.type === "application/pdf"
         || lower.endsWith(".pdf")
-        || lower.endsWith(".gapdf");
+        || lower.endsWith(".gapdf")
+        || lower.endsWith(".docx")
+        || file.type === "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 }
 
 window.addEventListener("drop", async e => {
@@ -56,13 +61,13 @@ window.addEventListener("drop", async e => {
 
     const isSidebarDrop = !!e.target.closest("#historySidebar");
 
-    // Grab FileList NOW — it's a static snapshot. Don't trust live lists after awaits.
+    // Snapshot FileList immediately (static list; reliable for multi-file drops)
     const filesFromList = Array.from((e.dataTransfer && e.dataTransfer.files) || []);
 
-    // FileSystemFileHandle = nice for session restore.
-    // Chromium quirk: await getAsFileSystemHandle() inside a for-loop and friends
-    // evaporate after the first await. Kick off ALL the promises sync, then Promise.all.
-    // (Yes, we shipped "drop 3, open 1" for a minute. Embarrassing. Fixed.)
+    // Optional FileSystemFileHandle path (session restore / re-save).
+    // CRITICAL: start getAsFileSystemHandle() for *every* item synchronously
+    // during the drop event. Awaiting inside a for-loop invalidates the remaining
+    // DataTransferItemList entries in Chromium — only the first file survives.
     const items = e.dataTransfer && e.dataTransfer.items
         ? Array.from(e.dataTransfer.items)
         : [];
@@ -70,6 +75,7 @@ window.addEventListener("drop", async e => {
     if (items.length && typeof items[0].getAsFileSystemHandle === "function") {
         for (const item of items) {
             if (!item || item.kind !== "file") continue;
+            // Call sync; collect promises — do not await yet
             try {
                 handlePromises.push(item.getAsFileSystemHandle());
             } catch (_) {
@@ -90,11 +96,12 @@ window.addEventListener("drop", async e => {
                 if (isPdfLikeFile(file)) {
                     handlePairs.push({ file, handle });
                 }
-            } catch (_) { /* denied / not a file — shrug */ }
+            } catch (_) { /* denied / not a file */ }
         }
     }
 
-    // Whichever path kept more PDFs wins. FileList is the boring, reliable friend.
+    // Prefer the path that kept the most PDFs. Handles can lose siblings on
+    // some PWAs; FileList is the safe multi-file source of truth.
     const pdfFromList = filesFromList.filter(isPdfLikeFile);
     let pdfFiles = [];
     let handles = [];
@@ -104,6 +111,7 @@ window.addEventListener("drop", async e => {
         handles = handlePairs.map((p) => p.handle);
     } else if (pdfFromList.length > 0) {
         pdfFiles = pdfFromList;
+        // Best-effort: match handles by name when FileList won (or handles partial)
         if (handlePairs.length > 0) {
             handles = pdfFromList.map((f) => {
                 const hit = handlePairs.find((p) => p.file && p.file.name === f.name);
@@ -130,7 +138,7 @@ window.addEventListener("drop", async e => {
         reader.readAsDataURL(imageFiles[0]); return; 
     }
 });
-// Native host drag-drop path (when available)
+// ✨ TAURI NATIVE DRAG & DROP (Bypasses WebView2 Security Blocks)
 if (window.__TAURI__) {
     const { listen } = window.__TAURI__.event;
     const { readFile } = window.__TAURI__.fs;
@@ -138,7 +146,7 @@ if (window.__TAURI__) {
     const dragOverlay = document.getElementById("dragOverlay");
     const dragOverlayText = document.getElementById("dragOverlayText");
 
-    // Mouse enters the window with a file
+    // 1. Mouse enters the window with a file
     listen('tauri://drag-enter', (e) => {
         dragOverlay.style.display = "flex";
         
@@ -158,12 +166,12 @@ if (window.__TAURI__) {
         }
     });
 
-    // Mouse leaves the window without dropping
+    // 2. Mouse leaves the window without dropping
     listen('tauri://drag-leave', (e) => {
         dragOverlay.style.display = "none";
     });
 
-    // User drops the file!
+    // 3. User drops the file!
     const handleTauriDrop = async (event) => {
         dragOverlay.style.display = "none";
         
@@ -180,16 +188,27 @@ if (window.__TAURI__) {
                 const fileBytes = await readFile(filePath);
                 const fileName = filePath.split(/[/\\]/).pop();
                 
+                const lowerName = fileName.toLowerCase();
                 const file = new File([fileBytes], fileName, { 
-                    type: fileName.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'application/octet-stream' 
+                    type: lowerName.endsWith('.pdf')
+                        ? 'application/pdf'
+                        : (lowerName.endsWith('.docx')
+                            ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+                            : (lowerName.endsWith('.xlsx')
+                                ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+                                : (lowerName.endsWith('.xlsm')
+                                    ? 'application/vnd.ms-excel.sheet.macroEnabled.12'
+                                    : (lowerName.endsWith('.xls')
+                                        ? 'application/vnd.ms-excel'
+                                        : (lowerName.endsWith('.csv') ? 'text/csv' : 'application/octet-stream')))))
                 });
                 if (typeof window.stampFileSourcePath === "function") {
                     window.stampFileSourcePath(file, filePath);
                 }
 
                 // Filter for our formats (Images dropped OS-level don't have mouse coordinates, 
-                // so we restrict Tauri drops to PDFs/GAPDFs for now!)
-                if (file.type === "application/pdf" || file.name.toLowerCase().endsWith(".gapdf")) {
+                // so we restrict Tauri drops to PDFs/gapdfs/docxs for now!)
+                if (isPdfLikeFile(file)) {
                     filesArray.push(file);
                 }
             } catch (error) {

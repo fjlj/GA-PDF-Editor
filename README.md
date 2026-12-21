@@ -2,12 +2,12 @@
 
 | Field | Value |
 |-------|--------|
-| **Version** | **1.5.14** |
+| **Version** | **1.6.10** |
 | **Owner** | Give Academy LLC / GA Information Technology |
-| **Last updated** | 2026-10-22 |
+| **Last updated** | 2026-12-12 |
 | **Downloads / releases** | **[give.academy/GA-PDF-Editor](https://give.academy/GA-PDF-Editor/)** |
 
-Internal **offline-first** PDF viewer and editor. Open PDFs or **`.gapdf`** projects, annotate, fill and design fillable AcroForm fields, run **local OCR**, and save either an editable project or a final PDF (annotations flattened; form fields remain fillable; optional password on export). Document bytes stay on the device — the app does **not** upload content to a server.
+Internal **offline-first** PDF viewer and editor. Open PDFs, **`.gapdf`** projects, Word (`.docx`), or Excel/CSV (`.xlsx`, `.xlsm`, `.xls`, `.csv`) files; annotate, highlight, erase, stamp, search/redact, reduce file size, split/combine/rotate pages, fill and auto-detect/design fillable AcroForm fields, run **local OCR**, and save either an editable project or a final PDF (annotations flattened; form fields remain fillable; optional password on export). Document bytes stay on the device — the app does **not** upload content to a server.
 
 ### Download releases (recommended)
 
@@ -17,9 +17,9 @@ Internal **offline-first** PDF viewer and editor. Open PDFs or **`.gapdf`** proj
 
 This GitHub tree is **slim source only** (app JS/CSS/HTML, packager, docs, SVC C sources). It does **not** include vendored `app/lib/*`, web fonts, or prebuilt `GA-PDF-Editor-SVC.exe` — those come from the download site or a one-time setup (below).
 
-**Stack:** Static HTML / CSS / vanilla JavaScript, PDF.js, pdf-lib, QPDF (WASM), html2canvas, Tesseract.js (fetched into `app/lib/` by setup). Optional localhost SVC shell for a clean origin (PWA-friendly).
+**Stack:** Static HTML / CSS / vanilla JavaScript, PDF.js, pdf-lib, QPDF (WASM), html2canvas, Tesseract.js, JSZip, docx-preview (fetched into `app/lib/`). Optional localhost SVC shell for a clean origin (PWA-friendly).
 
-See also: **[VERSION](VERSION)** for semver notes · **[dev/HOW-TO.md](dev/HOW-TO.md)** for everyday use · **[dev/CHANGELOG-1.5.5.md](dev/CHANGELOG-1.5.5.md)** for this patch.
+See also: **[VERSION](VERSION)** for semver notes · **[dev/HOW-TO.md](dev/HOW-TO.md)** for everyday use · **[dev/CHANGELOG-1.6.10.md](dev/CHANGELOG-1.6.10.md)** for release notes.
 
 ---
 
@@ -62,6 +62,8 @@ That fills:
 | `app/lib/pdfjs/` | PDF.js + cmaps + standard fonts |
 | `app/lib/pdf-lib/` | pdf-lib |
 | `app/lib/html2canvas/` | html2canvas |
+| `app/lib/jszip/` | JSZip (split-pages `.zip` & `.xlsx` import) |
+| `app/lib/docx-preview/` | docx-preview (offline `.docx` import) |
 | `app/lib/tesseract/` | Tesseract.js + English data + `file://` embeds |
 | `app/lib/qpdf/` | qpdf WASM (password protect) |
 | `app/assets/fonts/` + `app/assets/css/fonts.css` | Web fonts |
@@ -137,11 +139,12 @@ set GAPDF_SVC_PORT=27991
 
 ### 5. Smoke-check
 
-1. Open a multi-page PDF  
-2. Editor: text + rectangle + circle (**O**); undo/redo  
-3. Save **Project** (`.gapdf`) and reopen  
-4. Save **PDF**  
-5. Optional: Form workspace field → export fillable PDF; OCR; password protect  
+1. Open a multi-page PDF (or `.docx` / `.xlsx` / New Blank Document)
+2. Editor: text, highlight (**H**), erase area (**W**), rectangle/circle/arrow/pen (**R**/**O**/**A**/**P**), rubber stamp (**K**); undo/redo
+3. Find (`Ctrl+F`) + Highlight All / Redact All; Zoom Fit (**0** / **Shift+0**) & Jump to Page (`Ctrl+G`)
+4. Pages sidebar: Rotate, Duplicate, Extract / Split Pages, Reduce File Size
+5. Export **Project** (`.gapdf`, `Ctrl+S`) and reopen
+6. Save **PDF** (with covered-text erase) + optional Form workspace (**✨ Auto-detect Form Fields**), OCR, password protect  
 
 ### 6. Build a redistributable zip (maintainers)
 
@@ -203,14 +206,17 @@ Open `DOCs\index.html` → **Print / PDF**. Edit Markdown under `dev/it-template
 
 | Area | Highlights |
 |------|------------|
-| **Tabs** | Multi-document workspace (optional via `config.js`) |
-| **Workspaces** | Editor (annotate + fill) vs Form (design fields) |
-| **Fillable forms** | Designer shells; export re-embeds AcroForms; sticky geometry |
+| **Tabs & import** | Multi-document workspace; open/combine PDF, `.gapdf`, `.docx`, `.xlsx`/`.xlsm`/`.xls`/`.csv`, or New Blank Document |
+| **Workspaces** | Editor (annotate + fill) vs Form (design & auto-detect fields) |
+| **Annotations** | Text, Edit/Stamp, Highlight (`H`), Erase Area (`W`), Redact (`D`), Rect/Circle/Line/Arrow/Pen, Rubber Stamps (`K`), Tables, Snip & Move (`S`), Snip to JPEG (`J`), saved Signatures (`N`) |
+| **Search & layout** | Find in Document (`Ctrl+F`) with Highlight All / Redact All; Page Numbers, Headers/Footers, Logo & Watermark; Zoom Fit & Jump to Page (`Ctrl+G`) |
+| **Pages & optimize** | Rotate, Duplicate, Bulk Delete, Extract/Split to folder/ZIP or Combine; client-side Reduce File Size (Mini-MRC Smart B&W + Color Patches) |
+| **Fillable forms** | Designer shells, offline Auto-detect Form Fields, shared field IDs, re-embedded AcroForms with sticky geometry |
 | **Passwords** | Open password dialog; optional export protect (QPDF WASM) |
-| **History** | Undo / redo (command pattern) |
-| **OCR** | Tesseract.js offline; **active tab only** |
-| **Project save** | Real PDF + appended gzip JSON (`.gapdf`) |
-| **Final PDF** | Flatten annotations; keep fields fillable; optional encrypt |
+| **History** | Undo / redo (command pattern with overlay chrome rebinding) |
+| **OCR** | Tesseract.js offline; **active tab only**; embeds searchable text on Save PDF |
+| **Project save** | Real PDF + catalog `/GAProject` schema & seal (with legacy trailer fallback) (`.gapdf`) |
+| **Final PDF** | Flatten annotations + erase covered text behind whiteout/blackout boxes; keep fields fillable; optional encrypt |
 | **PWA** | `manifest.json`, install-only SW on HTTP(S) |
 
 ---
@@ -255,7 +261,7 @@ Do **not** hand-edit files under **`DOCs/`** if you plan to re-run the renderer 
 
 ## Versioning
 
-- Product / package: **`VERSION`** and this README (semver **1.5.14**).  
+- Product / package: **`VERSION`** and this README (semver **1.6.10**).  
 - Browser cache-bust: `app/config.js` → `version` (may include a short slug after the numbers).  
-- Title bar shows the numeric part only (e.g. `GA PDF Editor 1.5.14`).
+- Title bar shows the numeric part only (e.g. `GA PDF Editor 1.6.10`).
 - Stamp helpers: `tools\sync-version.ps1` (then re-runs `tools\render-docs.ps1`).

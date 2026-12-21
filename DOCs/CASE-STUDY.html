@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
@@ -555,7 +555,7 @@
       <img src="./case-study/icon-512.png" width="512" height="512" alt="" />
     </div>
     <div class="hero-copy">
-      <div class="eyebrow">A slightly unhinged field journal · v1.5.3</div>
+      <div class="eyebrow">A slightly unhinged field journal · v1.6.10</div>
       <h1>GA PDF Editor:<br />how I accidentally built a PDF workstation in the browser</h1>
     </div>
   </div>
@@ -652,6 +652,8 @@
     <span>PDF.js 3.11</span>
     <span>pdf-lib</span>
     <span>html2canvas</span>
+    <span>JSZip</span>
+    <span>docx-preview</span>
     <span>Tesseract.js</span>
     <span>QPDF WASM</span>
     <span>IndexedDB</span>
@@ -674,30 +676,29 @@
     <div class="feat highlight">
       <h3>Documents &amp; pages</h3>
       <ul>
-        <li><strong>Open / append</strong> PDFs and <code>.gapdf</code> projects (multi-select OK)</li>
-        <li><strong>Combine PDFs for free</strong> — merge many files into one document (or open each as its own tab)</li>
-        <li><strong>Insert PDF</strong> mid-stack from the Pages panel (green button energy)</li>
-        <li><strong>Reorder pages</strong> with drag-and-drop on thumbnails (undoable)</li>
-        <li><strong>Delete pages</strong> with the × on a thumb</li>
-        <li><strong>Rename pages</strong> — double-click the thumb label</li>
-        <li><strong>Multi-document tabs</strong> — each keeps its own zoom, overlays, and history</li>
-        <li><strong>Session restore</strong> — handles + PDF bytes in IndexedDB after a refresh</li>
+        <li><strong>Open / append</strong> PDFs, <code>.gapdf</code> projects, Word (<code>.docx</code>), and Excel/CSV (<code>.xlsx</code>, <code>.xlsm</code>, <code>.xls</code>, <code>.csv</code>)</li>
+        <li><strong>New Blank Document</strong> &amp; <strong>+ Add Blank Page</strong></li>
+        <li><strong>Combine PDFs for free</strong> — merge PDF/DOCX/Excel into one document, or open each as its own tab</li>
+        <li><strong>Rotate, Duplicate, Delete &amp; Extract/Split</strong> — 90° rotate per page or all pages, duplicate (<code>⧉</code>), bulk delete, or split to folder / <code>.zip</code> / combined PDF</li>
+        <li><strong>Reorder pages</strong> with drag-and-drop on thumbnails (undoable); double-click <code>Page N</code> to label</li>
+        <li><strong>Zoom Fit &amp; Jump to Page</strong> — Fit Width (<code>0</code>), Fit Page (<code>Shift+0</code>), Jump to Page (<code>Ctrl+G</code>)</li>
+        <li><strong>Multi-document tabs</strong> &amp; <strong>Session restore</strong> (handles + PDF bytes in IndexedDB)</li>
         <li>Drag-and-drop files onto the window to open or append</li>
       </ul>
     </div>
 
     <div class="feat">
-      <h3>Annotate &amp; layout</h3>
+      <h3>Annotate, search &amp; layout</h3>
       <ul>
-        <li><strong>Add text</strong> overlays (sticky-note vibes welcome)</li>
-        <li><strong>Edit / stamp</strong> rich text blocks with fill &amp; border</li>
-        <li><strong>Shapes</strong> — rectangle; line / quick redaction bar</li>
-        <li><strong>Tables / grids</strong> with live controls</li>
-        <li><strong>Insert images</strong> and position them on the page</li>
-        <li><strong>Snip &amp; move</strong> — cut a region and place it elsewhere</li>
-        <li><strong>Signatures</strong> — type a name, pick a cursive style, stamp it</li>
+        <li><strong>Find in Document (<code>Ctrl+F</code>)</strong> — live match counter, case toggle, one-click <strong>Highlight All</strong> &amp; <strong>Redact All</strong></li>
+        <li><strong>Highlight (<code>H</code>)</strong>, <strong>Erase Area (<code>W</code>)</strong> &amp; <strong>Redact (<code>D</code>)</strong> — smart word/value highlight, background-matched locked erase patches, and visual redaction</li>
+        <li><strong>Add text</strong> &amp; <strong>Edit / stamp</strong> rich text blocks with fill &amp; border</li>
+        <li><strong>Shapes &amp; ink</strong> — rectangle (borderless whiteout default), circle/ellipse (<code>O</code>), line (<code>L</code>), arrow (<code>A</code>), freehand pen/ink (<code>P</code>)</li>
+        <li><strong>Rubber stamps &amp; Date (<code>K</code>)</strong> — presets, today's date, custom text, or plain text (no border)</li>
+        <li><strong>Page Numbers, Headers, Logo &amp; Watermark</strong> — <code>{page}</code>/<code>{total}</code> tokens, device-saved logo, diagonal watermark</li>
+        <li><strong>Tables / grids</strong> · <strong>Insert images</strong> · <strong>Snip &amp; move (<code>S</code>)</strong> · <strong>Snip to JPEG (<code>J</code>)</strong></li>
+        <li><strong>Signatures (<code>N</code>)</strong> — type a name, pick a cursive style (remembered on device; <code>Shift+N</code> to change)</li>
         <li>Drag, resize, <strong>rotate</strong>, snap guides, multi-select marquee</li>
-        <li>Toggle render smoothing when the pixels get opinions</li>
       </ul>
     </div>
 
@@ -707,8 +708,9 @@
         <li><strong>Editor mode</strong> — fill existing native form fields</li>
         <li><strong>Forms mode</strong> — design / move / multi-select field shells</li>
         <li>Field types: text, checkbox, radio, dropdown, signature</li>
-        <li>Auto-import natives into designer twins when you open a fillable PDF</li>
-        <li>Dropdown option editor for list choices</li>
+        <li><strong>✨ Auto-detect Form Fields</strong> — offline scan of flat/scanned PDFs to auto-place text, date, checkbox, and radio fields</li>
+        <li><strong>Shared field IDs</strong> — same-named fields auto-populate together and export as one shared AcroForm field</li>
+        <li>Auto-import natives into designer twins + dropdown option editor</li>
         <li><strong>Honest export</strong> — re-embeds real widgets at designer geometry (still fillable later)</li>
       </ul>
     </div>
@@ -738,8 +740,9 @@
     <div class="feat">
       <h3>Save, protect &amp; ship</h3>
       <ul>
-        <li><strong>Save Project (<code>.gapdf</code>)</strong> — real PDF + gzip JSON trailer (overlays, form state)</li>
-        <li><strong>Save PDF</strong> — flatten annotations; keep fields fillable; quality presets (draft → ultra)</li>
+        <li><strong>Export Project (<code>.gapdf</code>, <code>Ctrl+S</code>)</strong> — real PDF + catalog <code>/GAProject</code> schema &amp; seal</li>
+        <li><strong>Save PDF</strong> — flatten annotations, <strong>erase text behind whiteout/blackout boxes</strong>, keep fields fillable</li>
+        <li><strong>Reduce File Size</strong> — client-side Mini-MRC optimizer (Smart B&amp;W + Color Patches, Balanced/Compact/Ultra-Compact/Lossless)</li>
         <li><strong>Password-protect on export</strong> (QPDF WASM / AES) without murdering fillables</li>
         <li>Offline-first: static files, USB-friendly slim zip + <code>Setup.bat</code></li>
         <li>Optional local SVC + PWA install on sticky localhost (no admin)</li>
@@ -805,7 +808,8 @@
     <li><strong>1.3</strong> instruction tape · strip widgets</li>
     <li><strong>1.4</strong> KISS form export</li>
     <li><strong>1.5</strong> reorg · offline setup · SVC</li>
-    <li class="now"><strong>1.5.3</strong> you are here</li>
+    <li><strong>1.5</strong> reorg · offline setup · SVC</li>
+    <li class="now"><strong>1.6.10</strong> you are here</li>
   </ul>
 
   <p class="acc-hint">Spoilers under the fold — expand if you like semver fanfic.</p>
@@ -844,6 +848,13 @@
     <div class="acc-body">
       <p><strong>1.5.0–1.5.1</strong> — folder reorg so an adult appears to live here; OCR scoped to the active tab (boundaries!).</p>
       <p><strong>1.5.2–1.5.3</strong> — slim package + multi-CDN setup, sticky-port SVC, this essay so future-me doesn’t re-learn orphan form caches from first principles.</p>
+    </div>
+  </details>
+  <details class="acc">
+    <summary>Act V · the workstation grows up (1.6.x)</summary>
+    <div class="acc-body">
+      <p><strong>1.5.46–1.5.57</strong> — page rotation, offline <code>.docx</code> import, exact-point Print scaling, saved signatures, and a client-side <strong>Reduce File Size</strong> Mini-MRC optimizer (2-bit anti-aliased B&amp;W + color patches).</p>
+      <p><strong>1.6.0–1.6.10</strong> — Excel/CSV import, Snip to JPEG, offline Auto-detect Form Fields, shared field IDs, Highlight (<code>H</code>), Erase Area (<code>W</code>), Arrow (<code>A</code>), Pen/Ink (<code>P</code>), Rubber Stamps (<code>K</code>), Find (<code>Ctrl+F</code>) + Highlight/Redact All, Page Numbers/Headers/Logo/Watermark, Extract/Split/Combine Pages, and <code>/GAProject</code> catalog sealing.</p>
     </div>
   </details>
 </section>
@@ -1104,7 +1115,7 @@ Reopen → applyProjectData now (no 100ms vibes) → repair if short count</pre>
   <p>
     <img src="./case-study/icon-192.png" width="28" height="28" alt=""
          style="vertical-align:middle; border-radius:7px; margin-right:0.45rem;" />
-    GA PDF Editor · field journal · v1.5.3 ·
+    GA PDF Editor · field journal · v1.6.10 ·
     Also: <code>dev/CHANGELOG-*.md</code>
   </p>
   <p style="margin-bottom:0;">

@@ -5,7 +5,7 @@
 window.addOverlayImage = function(img, container, dropX, dropY, actionName = "Add Image", descentRatio = 0) {
     const overlay = document.createElement("div"); overlay.className = "overlayImg overlay-active";
 
-    // Size image in page space (respect zoom)
+    // ✨ THE ZOOM-AWARE SCALING MATH
     // Divide max bounds by currentZoom so it always looks proportionally correct on screen!
     const safeZoom = window.currentZoom || 1;
     const MAX_WIDTH = (actionName === "Add Signature" ? 200 : 300) / (safeZoom+0.1);
@@ -27,7 +27,7 @@ window.addOverlayImage = function(img, container, dropX, dropY, actionName = "Ad
     let finalY = dropY;
 
     if (actionName === "Add Signature") {
-        // baseline anchor for signature-style placement
+        // ✨ THE BASELINE ANCHOR
         // Push the image down by exactly the scaled height of the cursive loops!
         const scaledDescent = newH * (descentRatio+0.15);
         finalY = dropY - newH + scaledDescent; 

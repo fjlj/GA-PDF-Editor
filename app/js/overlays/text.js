@@ -2,20 +2,26 @@
 // text.js: TEXT BOXES & STAMP VACUUM
 // ==========================================
 
-// Create a text overlay (+ cleanup hooks)
+// ✨ THE TEXT OVERLAY GENERATOR (WITH AUTO-CLEANUP!)
+// Click anchor = bottom-left of the text box (natural writing baseline),
+// not top-left — so the cursor sits where text will rest, not above it.
 window.addTextOverlay = function(container, dropX, dropY) {
+    const fontSize = 10;
+    const lineHeight = 1.2;
+
     const overlay = document.createElement("div"); 
     overlay.className = "textOverlay overlay-active";
     overlay.style.left = dropX + "px"; 
+    // Temporary top; corrected to bottom-left after layout measure
     overlay.style.top = dropY + "px";
     overlay.style.width = "max-content"; 
     overlay.style.minWidth = "20px"; 
     overlay.style.height = "auto";
     overlay.style.fontFamily = "Roboto";
-    overlay.style.fontSize = "14px";
+    overlay.style.fontSize = fontSize + "px";
     overlay.style.color = "#000000";
     overlay.style.fontWeight = "400";
-    overlay.style.lineHeight = "1.2";
+    overlay.style.lineHeight = String(lineHeight);
     overlay.style.boxSizing = "border-box";
 
     const textContent = document.createElement("div"); 
@@ -32,7 +38,7 @@ window.addTextOverlay = function(container, dropX, dropY) {
     // Wire it up to our shiny new CSS-based Toolbar
     const toolbarObj = window.createRichTextToolbar(textContent, overlay); 
     controls.appendChild(toolbarObj.element);
-    toolbarObj.sync("Roboto", 14, "#000000", "400", "1.2");
+    toolbarObj.sync("Roboto", fontSize, "#000000", "400", String(lineHeight));
 
     const dragHandle = document.createElement("div"); 
     dragHandle.className = "textDragHandle"; 
@@ -47,10 +53,18 @@ window.addTextOverlay = function(container, dropX, dropY) {
 
     overlay.append(controls, dragHandle, rotateHandle, deleteHandle, textContent, resizeHandle); 
     container.appendChild(overlay);
+
+    // Bottom-left-ish anchor with a small downward nudge so the *glyphs* sit on the
+    // click (empty line box is taller than the ink; 5px is a light baseline tweak).
+    const TEXT_PLACE_NUDGE_Y = 5;
+    const measuredH = overlay.offsetHeight
+        || Math.ceil(fontSize * lineHeight) + 4; // + padding fallback
+    overlay.style.top = Math.max(0, dropY - measuredH + TEXT_PLACE_NUDGE_Y) + "px";
     
     window.setActiveOverlay(overlay); 
     window.makeDraggable(overlay, resizeHandle, dragHandle);
     
+    // Stack order (max+1) is applied inside build.createNode
     if (window.GaProcessor) {
         window.GaProcessor.commit(window.GaProcessor.build.createNode(overlay, "Add Text Box"));
     }
@@ -60,11 +74,11 @@ window.addTextOverlay = function(container, dropX, dropY) {
 };
 
 
-// Stamp selected PDF text into editable overlays
+// ✨ THE TEXT VACUUM PROCESSOR
 window.processSpansForStamp = function(selectedSpans, container) {
     if (!selectedSpans || selectedSpans.length === 0) return;
 
-    // Sort the captured spans visually
+    // 1. Sort the captured spans visually (top-to-bottom, left-to-right)
     selectedSpans.sort((a, b) => {
         const aRect = a.getBoundingClientRect(); const bRect = b.getBoundingClientRect();
         if (Math.abs(aRect.top - bRect.top) < 8) return aRect.left - bRect.left;
@@ -75,7 +89,7 @@ window.processSpansForStamp = function(selectedSpans, container) {
     let combinedText = "", maxSpanHeight = 0, lastTop = -1;
     let baseStyles = { font: "Roboto", size: 12, color: "#000000", weight: "400", lineHeight: "1.2" };
 
-    // Loop through and extract the text and boundary box
+    // 2. Loop through and extract the text and boundary box
     selectedSpans.forEach((span, i) => {
         const rect = span.getBoundingClientRect();
         const containerRect = container.getBoundingClientRect();
@@ -102,7 +116,7 @@ window.processSpansForStamp = function(selectedSpans, container) {
 
     baseStyles.size = Math.max(8, Math.round(maxSpanHeight) - 1);
     
-    // Fire the modal with the vacuumed data!
+    // 3. Fire the modal with the vacuumed data!
     window.openEditModal(container, combinedText.trim(), { 
         x: minX - 2, y: minY - 2, width: (maxX - minX) + 6, height: (maxY - minY) + 4 
     }, baseStyles);
@@ -185,6 +199,265 @@ window.processSpansForRedact = function (selectedSpans, container, fallbackBox) 
     return created;
 };
 
+function trimTokenOffsets(text, s, e) {
+    const raw = text.slice(s, e);
+    if (/^\([+\-$€£¥]?\d[\d,.\s]*%?\)[.,;:!?]*$/.test(raw)) {
+        let ee = e;
+        while (ee > s && /[.,;:!?]/.test(text[ee - 1])) ee--;
+        return { start: s, end: ee };
+    }
+    let ss = s;
+    let ee = e;
+    while (ss < ee && /^[\(\[\{"'\u201C\u2018\u00AB`]$/.test(text[ss])) ss++;
+    while (ee > ss && /^[.,;:!?\)\]\}"'\u201D\u2019\u00BB`]$/.test(text[ee - 1])) ee--;
+    if (ss >= ee) return { start: s, end: e };
+    return { start: ss, end: ee };
+}
+
+window.tokenizeTextForHighlight = function (text) {
+    if (!text) return [];
+    const tokens = [];
+    const re = /\S+/g;
+    let match;
+    while ((match = re.exec(text)) !== null) {
+        const start = match.index;
+        const end = start + match[0].length;
+        const colonSplit = match[0].match(/^([A-Za-z][A-Za-z0-9._-]*):([$€£¥+\-\d(].*)$/);
+        if (colonSplit) {
+            const p1End = start + colonSplit[1].length;
+            const p2Start = p1End + 1;
+            const t1 = trimTokenOffsets(text, start, p1End);
+            const t2 = trimTokenOffsets(text, p2Start, end);
+            tokens.push({ start: t1.start, end: t1.end, text: text.slice(t1.start, t1.end) });
+            tokens.push({ start: t2.start, end: t2.end, text: text.slice(t2.start, t2.end) });
+        } else {
+            const t = trimTokenOffsets(text, start, end);
+            tokens.push({ start: t.start, end: t.end, text: text.slice(t.start, t.end) });
+        }
+    }
+    return tokens;
+};
+
+function collectTextNodes(el) {
+    const out = [];
+    const walk = (node) => {
+        if (!node) return;
+        if (node.nodeType === Node.TEXT_NODE) {
+            if (node.nodeValue && node.nodeValue.length) out.push(node);
+            return;
+        }
+        for (let c = node.firstChild; c; c = c.nextSibling) walk(c);
+    };
+    walk(el);
+    return out;
+}
+
+function clusterItemsByVisualLine(items) {
+    if (!items.length) return [];
+    const sorted = items.slice().sort((a, b) => {
+        const aCy = a.y + a.h / 2;
+        const bCy = b.y + b.h / 2;
+        const thresh = Math.max(6, Math.min(a.h, b.h) * 0.6);
+        if (Math.abs(aCy - bCy) < thresh) return a.x - b.x;
+        return aCy - bCy;
+    });
+    const lines = [];
+    let current = [];
+    let lineCy = null;
+    let lineH = 0;
+    sorted.forEach((item) => {
+        const cy = item.y + item.h / 2;
+        const thresh = Math.max(6, Math.min(lineH || item.h, item.h) * 0.6);
+        if (lineCy !== null && Math.abs(cy - lineCy) >= thresh) {
+            if (current.length) lines.push(current);
+            current = [];
+            lineCy = cy;
+            lineH = item.h;
+        } else if (lineCy === null) {
+            lineCy = cy;
+            lineH = item.h;
+        }
+        current.push(item);
+    });
+    if (current.length) lines.push(current);
+    return lines;
+}
+
+function extractWordBoxesFromSpans(spans, container) {
+    if (!spans || !spans.length || !container) return [];
+    const containerRect = container.getBoundingClientRect();
+    const z = window.currentZoom || 1;
+    const rawTokens = [];
+    const range = document.createRange();
+
+    spans.forEach((span) => {
+        const textNodes = collectTextNodes(span);
+        textNodes.forEach((node) => {
+            const toks = window.tokenizeTextForHighlight(node.nodeValue);
+            toks.forEach((tok) => {
+                try {
+                    range.setStart(node, tok.start);
+                    range.setEnd(node, tok.end);
+                    const rects = range.getClientRects();
+                    for (let i = 0; i < rects.length; i++) {
+                        const r = rects[i];
+                        if (!r || r.width <= 0.5 || r.height <= 0.5) continue;
+                        rawTokens.push({
+                            x: (r.left - containerRect.left) / z,
+                            y: (r.top - containerRect.top) / z,
+                            w: r.width / z,
+                            h: r.height / z,
+                            left: r.left,
+                            top: r.top,
+                            right: r.right,
+                            bottom: r.bottom,
+                            text: tok.text
+                        });
+                    }
+                } catch (_) { /* ignore */ }
+            });
+        });
+    });
+
+    // Merge abutting tokens on the same visual line (e.g. PDF.js kerning splits like "$" + "123,000.23")
+    const merged = [];
+    clusterItemsByVisualLine(rawTokens).forEach((line) => {
+        line.sort((a, b) => a.x - b.x);
+        line.forEach((tok) => {
+            const prev = merged.length ? merged[merged.length - 1] : null;
+            if (prev && Math.abs((prev.y + prev.h / 2) - (tok.y + tok.h / 2)) < Math.max(6, Math.min(prev.h, tok.h) * 0.6)) {
+                const gap = tok.x - (prev.x + prev.w);
+                if (gap >= -2 && gap <= 1.2) {
+                    const nx = Math.min(prev.x, tok.x);
+                    const ny = Math.min(prev.y, tok.y);
+                    const nRight = Math.max(prev.x + prev.w, tok.x + tok.w);
+                    const nBottom = Math.max(prev.y + prev.h, tok.y + tok.h);
+                    prev.x = nx;
+                    prev.y = ny;
+                    prev.w = nRight - nx;
+                    prev.h = nBottom - ny;
+                    prev.left = Math.min(prev.left, tok.left);
+                    prev.top = Math.min(prev.top, tok.top);
+                    prev.right = Math.max(prev.right, tok.right);
+                    prev.bottom = Math.max(prev.bottom, tok.bottom);
+                    prev.text = prev.text + tok.text;
+                    return;
+                }
+            }
+            merged.push(Object.assign({}, tok));
+        });
+    });
+    return merged;
+}
+
+/**
+ * Smart single-click highlight: highlights only the clicked word or value
+ * (including values split across adjacent PDF.js kerning spans).
+ */
+window.highlightWordAtPoint = function (clientX, clientY, container) {
+    if (!container || typeof window.createHighlightBox !== "function") return [];
+    const spans = Array.from(container.querySelectorAll(".textLayer span"));
+    const lineSpans = spans.filter((sp) => {
+        const r = sp.getBoundingClientRect();
+        return r && r.width > 0 && r.height > 0 && clientY >= r.top - 4 && clientY <= r.bottom + 4;
+    });
+    if (!lineSpans.length) return [];
+
+    const tokens = extractWordBoxesFromSpans(lineSpans, container);
+    if (!tokens.length) return [];
+
+    let best = null;
+    let bestDist = Infinity;
+    tokens.forEach((t) => {
+        if (clientX >= t.left - 2 && clientX <= t.right + 2 && clientY >= t.top - 2 && clientY <= t.bottom + 2) {
+            const cx = (t.left + t.right) / 2;
+            const cy = (t.top + t.bottom) / 2;
+            const d = Math.hypot(clientX - cx, clientY - cy);
+            if (d < bestDist) {
+                bestDist = d;
+                best = t;
+            }
+        }
+    });
+
+    if (!best) {
+        tokens.forEach((t) => {
+            const dx = clientX < t.left ? t.left - clientX : (clientX > t.right ? clientX - t.right : 0);
+            const dy = clientY < t.top ? t.top - clientY : (clientY > t.bottom ? clientY - t.bottom : 0);
+            const d = Math.hypot(dx, dy);
+            if (d <= 3 && d < bestDist) {
+                bestDist = d;
+                best = t;
+            }
+        });
+    }
+    if (!best) return [];
+
+    if (typeof window.clearActiveOverlay === "function") window.clearActiveOverlay(true);
+    const el = window.createHighlightBox(container, best.x - 1.5, best.y - 1, best.w + 3, best.h + 2);
+    if (window.GaProcessor) {
+        window.GaProcessor.commit(window.GaProcessor.build.createNode(el, "Highlight"));
+    }
+    return [el];
+};
+
+/**
+ * Highlight selected PDF text spans (or a freehand box) with semi-transparent marker rects.
+ */
+window.processSpansForHighlight = function (selectedSpans, container, fallbackBox, marqueeRect) {
+    const boxes = [];
+    if (selectedSpans && selectedSpans.length) {
+        if (marqueeRect) {
+            const tokens = extractWordBoxesFromSpans(selectedSpans, container);
+            const hitTokens = tokens.filter((t) => {
+                const ix = Math.min(marqueeRect.right, t.right) - Math.max(marqueeRect.left, t.left);
+                const iy = Math.min(marqueeRect.bottom, t.bottom) - Math.max(marqueeRect.top, t.top);
+                const minIy = Math.max(1.5, Math.min(t.bottom - t.top, marqueeRect.height) * 0.3);
+                return ix > 1 && iy >= minIy;
+            });
+            if (hitTokens.length) {
+                clusterItemsByVisualLine(hitTokens).forEach((line) => {
+                    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+                    line.forEach((t) => {
+                        minX = Math.min(minX, t.x);
+                        minY = Math.min(minY, t.y);
+                        maxX = Math.max(maxX, t.x + t.w);
+                        maxY = Math.max(maxY, t.y + t.h);
+                    });
+                    if (maxX > minX && maxY > minY) {
+                        boxes.push({
+                            x: minX - 1.5,
+                            y: minY - 1,
+                            w: (maxX - minX) + 3,
+                            h: (maxY - minY) + 2
+                        });
+                    }
+                });
+            } else if (fallbackBox && fallbackBox.w >= 4 && fallbackBox.h >= 4) {
+                boxes.push(fallbackBox);
+            }
+        } else {
+            clusterSpansByLine(selectedSpans).forEach((line) => {
+                const b = boundsFromClientRects(line, container);
+                if (b.w >= 1 && b.h >= 1) boxes.push(b);
+            });
+        }
+    } else if (fallbackBox && fallbackBox.w >= 4 && fallbackBox.h >= 4) {
+        boxes.push(fallbackBox);
+    }
+    if (!boxes.length || typeof window.createHighlightBox !== "function") return [];
+
+    if (typeof window.clearActiveOverlay === "function") window.clearActiveOverlay(true);
+    const created = boxes.map((b) => window.createHighlightBox(container, b.x, b.y, b.w, b.h));
+    if (window.GaProcessor) {
+        const steps = created.map((el) => window.GaProcessor.build.createNode(el, "Highlight"));
+        window.GaProcessor.commit(
+            steps.length === 1 ? steps[0] : window.GaProcessor.build.compound(steps, "Highlight")
+        );
+    }
+    return created;
+};
+
 window.openEditModal = function(container, textHTML, bounds, styles) {
     window.pendingEditTarget = { container, text: textHTML, ...bounds };
     
@@ -217,16 +490,17 @@ document.getElementById("applyEditModalBtn").addEventListener("click", () => {
 
     const overlay = document.createElement("div"); 
     overlay.className = "textOverlay overlay-active";
+    overlay.dataset.stampEdit = "1";
     overlay.style.left = (target.x + 2) + "px"; 
     overlay.style.top = target.y + "px"; 
     
     const isJustified = editBox.style.textAlign === "justify";
-    const fontSize = parseFloat(editBox.style.fontSize) || 14;
+    const fontSize = parseFloat(editBox.style.fontSize) || 10;
     const extraRightPadding = isJustified ? (fontSize * 1.5) : 0; 
 
     overlay.style.width = "max-content"; 
     overlay.style.minWidth = (target.width + 6 + extraRightPadding) + "px";
-    overlay.style.minHeight = "max-content";
+    overlay.style.minHeight = Math.max(12, Math.round((target.height || 16) + 2)) + "px";
     overlay.style.height = "auto"; 
     
     if (isJustified) overlay.style.paddingRight = extraRightPadding + "px";
@@ -234,7 +508,7 @@ document.getElementById("applyEditModalBtn").addEventListener("click", () => {
     overlay.style.backgroundColor = bgColor; 
     overlay.style.border = noBorder ? "none" : `2px solid ${borderColor}`;
     
-    // No flex here — it was fighting text layout
+    // ✨ THE FLEX FIX (Removed display: flex and align-items: center)
     overlay.style.display = "block"; 
     overlay.style.boxSizing = "border-box";
     overlay.style.color = editBox.style.color || "#000000"; 
@@ -262,7 +536,7 @@ document.getElementById("applyEditModalBtn").addEventListener("click", () => {
     
     const toolbarObj = window.createRichTextToolbar(textContent, overlay); 
     controls.appendChild(toolbarObj.element);
-    toolbarObj.sync(editBox.style.fontFamily || "Roboto", parseFloat(editBox.style.fontSize) || 14, editBox.style.color || "#000000", editBox.style.fontWeight || "400", editBox.style.lineHeight || "1.2");
+    toolbarObj.sync(editBox.style.fontFamily || "Roboto", parseFloat(editBox.style.fontSize) || 10, editBox.style.color || "#000000", editBox.style.fontWeight || "400", editBox.style.lineHeight || "1.2");
 
     const dragHandle = document.createElement("div"); 
     dragHandle.className = "textDragHandle"; 
@@ -287,7 +561,7 @@ document.getElementById("applyEditModalBtn").addEventListener("click", () => {
     window.pendingEditTarget = null;
 });
 
-// === Text History Tracker ===
+// --- Text History Tracker ---
 let activeTextBeforeState = null;
 let activeTextOverlay = null;
 
@@ -301,7 +575,7 @@ window.addEventListener("focusin", e => {
                 textCss: e.target.style.cssText
             };
             
-            // Reposition toolbar if it would clip
+            // 2. Trigger the Smart Toolbar Flipper
             setTimeout(() => window.adjustToolbarPosition(activeTextOverlay), 10);
         }
     }

@@ -23,6 +23,8 @@ app/
     pdfjs/            # PDF.js + cmaps + standard_fonts
     pdf-lib/
     html2canvas/
+    jszip/
+    docx-preview/
     qpdf/
     tesseract/
 ```

@@ -7,7 +7,7 @@ window.renderTableGrid = function(shapeEl) {
     const rows = parseInt(shapeEl.dataset.rows) || 3;
     const cols = parseInt(shapeEl.dataset.cols) || 3;
     
-    // Outer vs inner border colors
+    // ✨ THE SPLIT: Pull the two separate colors!
     const outerColor = shapeEl.dataset.outerColor || "#000000";
     const innerColor = shapeEl.dataset.innerColor || "#000000";
     
@@ -38,7 +38,7 @@ window.renderTableGrid = function(shapeEl) {
     shapeEl.style.display = "block";
     shapeEl.style.overflow = "visible"; 
     
-    // outer stroke on the container
+    // ✨ Apply outerColor to the container
     gridContainer.style.border = outerStyle !== "hidden" ? `${outerWidth}px ${outerStyle} ${outerColor}` : "none";
     gridContainer.style.borderRadius = `${borderRadius}px`;
     gridContainer.style.overflow = "hidden"; 
@@ -55,7 +55,7 @@ window.renderTableGrid = function(shapeEl) {
             cell.style.boxSizing = "border-box";
             
             if (innerStyle !== "hidden") {
-                // inner grid stroke
+                // ✨ Apply innerColor to the grid lines
                 if (c < cols - 1) cell.style.borderRight = `${innerWidth}px ${innerStyle} ${innerColor}`;
                 if (r < rows - 1) cell.style.borderBottom = `${innerWidth}px ${innerStyle} ${innerColor}`;
             }
@@ -87,7 +87,7 @@ window.buildTableControls = function(shapeEl) {
     const rowInput = createInput("number", shapeEl.dataset.rows, "Rows", "35px"); rowInput.min = "1";
     const colInput = createInput("number", shapeEl.dataset.cols, "Columns", "35px"); colInput.min = "1";
 
-    // color pickers
+    // ✨ THE NEW COLOR PICKERS
     const outerColorInput = createInput("color", shapeEl.dataset.outerColor || "#000000", "Box Border Color");
     const innerColorInput = createInput("color", shapeEl.dataset.innerColor || "#000000", "Grid Line Color");
 
@@ -118,13 +118,13 @@ window.buildTableControls = function(shapeEl) {
     const outerWrap = document.createElement("div"); 
     outerWrap.style.cssText = "display: flex; align-items: center; gap: 4px;";
     outerWrap.innerHTML = "<b>Box:</b>"; 
-    // outer color picker
+    // ✨ Appended the outer color picker!
     outerWrap.append(outerStyleSelect, outerWidthInput, outerColorInput, document.createTextNode("Rad:"), radiusInput);
 
     const innerWrap = document.createElement("div"); 
     innerWrap.style.cssText = "display: flex; align-items: center; gap: 4px; margin-left: 6px; padding-left: 6px; border-left: 1px solid #ccc;";
     innerWrap.innerHTML = "<b>Grid:</b>"; 
-    // inner color picker
+    // ✨ Appended the inner color picker!
     innerWrap.append(innerStyleSelect, innerWidthInput, innerColorInput);
     
     row2.append(outerWrap, innerWrap);

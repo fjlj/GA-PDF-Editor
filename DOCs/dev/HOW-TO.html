@@ -28,25 +28,33 @@
 <hr>
 <h2>30 seconds</h2>
 <ol>
-<li>Open a PDF (File menu, or drop it on the window).</li>
+<li><strong>Open</strong> a PDF (File menu, or drop it on the window).</li>
 <li>Stay in <strong>Editor</strong> with <strong>Pointer</strong> to fill forms and move annotations.</li>
 <li>Switch to <strong>Form</strong> only when you need to place or resize fillable fields.</li>
-<li><strong>Save Project</strong> while you work (<code>.gapdf</code>). <strong>Save PDF</strong> when you are ready to share.</li>
+<li><strong>Export Project</strong> (<code>.gapdf</code>) while you work. <strong>Save PDF</strong> when you are ready to share.</li>
 </ol>
-<p>Editing happens on this machine. Closing the tab without saving loses the work.</p>
+<p>Editing happens <strong>on this machine</strong>. This app does not upload your documents to a server. Closing the tab without saving loses unsaved work.</p>
 <hr>
-<h2>Open a document</h2>
+<h2>Open or create a document</h2>
 <table>
 <tr>
 <th>Do this</th>
 <th>What happens</th>
 </tr>
 <tr>
-<td><strong>File → Open</strong></td>
-<td>Pick one or more PDFs or <code>.gapdf</code> projects</td>
+<td><strong>File → Open / Append (PDF / DOCX / Excel)</strong></td>
+<td>Pick one or more PDF, Word (<code>.docx</code>), or Excel/CSV (<code>.xlsx</code>, <code>.xlsm</code>, <code>.xls</code>, <code>.csv</code>) files</td>
 </tr>
 <tr>
-<td>Drag a file onto the window</td>
+<td><strong>File → New Blank Document</strong></td>
+<td>Start a brand-new blank PDF document</td>
+</tr>
+<tr>
+<td><strong>File → Add Blank Page</strong></td>
+<td>Append a blank page (also available as <strong>+ Add Blank Page</strong> in <strong>Pages</strong>)</td>
+</tr>
+<tr>
+<td>Drag a PDF, <code>.gapdf</code>, <code>.docx</code>, or Excel/CSV onto the window</td>
 <td>Same as Open</td>
 </tr>
 <tr>
@@ -58,7 +66,12 @@
 <td>Type it. Cancel aborts the open</td>
 </tr>
 </table>
-<p><code>.gapdf</code> is the GA <strong>project</strong> file — the PDF plus your saved edits.</p>
+<p><strong>Tips</strong></p>
+<ul>
+<li><code>.gapdf</code> is the GA <strong>project</strong> file — the PDF plus your saved edits.</li>
+<li>You can open several PDFs, Word docs, or Excel spreadsheets at once and combine their pages.</li>
+<li>A rare DRM-locked file may need an authorized <strong>Print to PDF</strong> first.</li>
+</ul>
 <hr>
 <h2>Editor or Form?</h2>
 <p>Header slider:</p>
@@ -73,7 +86,7 @@
 </tr>
 <tr>
 <td><strong>Form</strong> (purple)</td>
-<td>Place, move, resize, or rename fillable field boxes.</td>
+<td>Place, move, resize, or rename fillable field boxes. Annotations are dimmed and locked.</td>
 </tr>
 </table>
 <p><strong>Fill and mark up in Editor + Pointer. Design field layout only in Form.</strong></p>
@@ -96,7 +109,7 @@
 </tr>
 <tr>
 <td><strong>M</strong></td>
-<td>Toggle Editor / Form</td>
+<td>Toggle Editor / Form (always lands on Pointer)</td>
 </tr>
 <tr>
 <td><strong>V</strong> or <strong>Esc</strong></td>
@@ -105,6 +118,7 @@
 </table>
 <hr>
 <h2>Everyday editing (Editor)</h2>
+<p>Visible when the switch is on <strong>Editor</strong>.</p>
 <table>
 <tr>
 <th>Tool</th>
@@ -118,7 +132,7 @@
 </tr>
 <tr>
 <td><strong>Edit / Stamp</strong></td>
-<td>Work with existing PDF text / stamps</td>
+<td>Edit existing PDF text, or clear the text to white out a line</td>
 <td><strong>E</strong></td>
 </tr>
 <tr>
@@ -127,14 +141,29 @@
 <td><strong>T</strong></td>
 </tr>
 <tr>
-<td><strong>Rectangle / Circle / Line</strong></td>
-<td>Draw shapes</td>
-<td><strong>R</strong> / <strong>O</strong> / <strong>L</strong></td>
+<td><strong>Rectangle / Circle / Line / Arrow</strong></td>
+<td>Draw shapes. <strong>Rectangle</strong> defaults to white fill with no border (ready for whiteout; uncheck <strong>No Border</strong> for an outline)</td>
+<td><strong>R</strong> / <strong>O</strong> / <strong>L</strong> / <strong>A</strong></td>
+</tr>
+<tr>
+<td><strong>Pen / Ink</strong></td>
+<td>Draw freehand pen or ink markup</td>
+<td><strong>P</strong></td>
 </tr>
 <tr>
 <td><strong>Redact</strong></td>
-<td>Click or drag over text to drop a black cover bar (visual only)</td>
+<td>Click or drag over text to drop a black cover bar (visual only, not certified redaction)</td>
 <td><strong>D</strong></td>
+</tr>
+<tr>
+<td><strong>Highlight</strong></td>
+<td>Single-click to smart-highlight a word or value (e.g. <code>$123,000.23</code>), or drag across multiple words</td>
+<td><strong>H</strong></td>
+</tr>
+<tr>
+<td><strong>Erase Area</strong></td>
+<td>Drag over an area to erase it with a locked, background-matched patch (undo with <strong>Ctrl+Z</strong>)</td>
+<td><strong>W</strong></td>
 </tr>
 <tr>
 <td><strong>Table / Grid</strong></td>
@@ -147,23 +176,98 @@
 <td><strong>S</strong></td>
 </tr>
 <tr>
+<td><strong>Snip to JPEG</strong></td>
+<td>Drag over an area and save it as a <code>.jpg</code> image</td>
+<td><strong>J</strong></td>
+</tr>
+<tr>
 <td><strong>Insert Image</strong></td>
-<td>Place a picture</td>
+<td>Place a picture from your files</td>
 <td><strong>I</strong></td>
 </tr>
+<tr>
+<td><strong>Insert Signature</strong></td>
+<td>Stamp a <strong>picture</strong> of a signature (saved style is reused; <strong>Shift+N</strong> to change)</td>
+<td><strong>N</strong></td>
+</tr>
+<tr>
+<td><strong>Stamp / Date</strong></td>
+<td>Place rubber stamps (<code>APPROVED</code>, <code>CONFIDENTIAL</code>, etc.), today&#39;s date, custom text, or <strong>Plain text (no border)</strong></td>
+<td><strong>K</strong></td>
+</tr>
 </table>
-<p>Redaction bars do <strong>not</strong> auto-select (so you can knock out a run of words). Click a bar later if you need to move or recolor it — you can do that while still on Redact. Visual cover only: the original text is still in the file until you <strong>Save PDF</strong>.</p>
+<p>Select a shape to change stroke, <strong>No Border</strong>, or fill. <strong>Undo</strong> / <strong>Redo</strong> are in the header (<strong>Ctrl+Z</strong> / <strong>Ctrl+Y</strong>).</p>
+<p><strong>Find, Page Numbers &amp; Watermarks:</strong></p>
+<ul>
+<li>Press <strong>Ctrl+F</strong> (or <strong>File → Find in Document</strong>) to search text across all pages, with one-click <strong>Highlight All</strong> and <strong>Redact All</strong> (press <strong>Ctrl+F</strong> again or <strong>Esc</strong> to close).</li>
+<li>Use <strong>File → Page Numbers, Headers &amp; Watermark…</strong> to stamp headers/footers (supports <code>{page}</code> and <code>{total}</code> tokens), a <strong>Header / Footer Logo</strong> (remembered on this device), or a diagonal watermark across all pages, <strong>Page 1 only</strong>, or selected pages (single-step <strong>Ctrl+Z</strong> undo).</li>
+</ul>
+<p><strong>Navigation, Zoom &amp; Pages:</strong></p>
+<ul>
+<li>Click the zoom percentage in the header to pick a preset, <strong>Fit Width</strong> (<strong>0</strong>), or <strong>Fit Page</strong> (<strong>Shift+0</strong>), or use <code>+</code> / <code>−</code> and <strong>Ctrl + scroll</strong>.</li>
+<li>Press <strong>Ctrl+G</strong> or click the bottom-right <code>Page X / Y</code> badge to <strong>Jump to Page</strong>.</li>
+<li>In <strong>Pages &amp; History</strong>, use per-page **Duplicate (<code>⧉</code>)<strong>, </strong>Rotate (<code>↺</code> / <code>↻</code>)**, or check pages (<code>Shift+Click</code> for a range) to **Delete Selected (<code>🗑️</code>)<strong>, </strong>+ Add Blank Page<strong>, or </strong>Extract / Split Pages…** (double-click <code>Page N</code> if you want an optional custom label).</li>
+</ul>
 <hr>
-<h2>Save Project vs Save PDF</h2>
+<h2>Fill a form</h2>
+<ol>
+<li>Stay in <strong>Editor</strong> with <strong>Pointer</strong>.</li>
+<li>Click the field and type, check, or pick from a list.</li>
+<li><strong>Save PDF</strong> (or Export Project) when you are done.</li>
+</ol>
+<p><strong>Can&#39;t type in a field?</strong> You are probably in Form mode, or not on Pointer. Press <strong>E</strong> then <strong>V</strong>, and click inside the field.</p>
+<hr>
+<h2>Design a form (Form workspace)</h2>
+<ol>
+<li>Switch to <strong>Form</strong> (<strong>F</strong> or the header switch).</li>
+<li>Choose a form tool and <strong>click-drag</strong> on the page to size the field.</li>
+<li>Select a field to rename it, set options, or resize it.</li>
+<li><strong>Export Project</strong> to keep designing later, or <strong>Save PDF</strong> so others can fill it.</li>
+</ol>
+<table>
+<tr>
+<th>Tool</th>
+<th>Recipient gets</th>
+</tr>
+<tr>
+<td><strong>Text field</strong></td>
+<td>A type-in box</td>
+</tr>
+<tr>
+<td><strong>Checkbox</strong></td>
+<td>A clickable check box</td>
+</tr>
+<tr>
+<td><strong>Radio button</strong></td>
+<td>One option in a group — <strong>same group name</strong>, unique <strong>option value</strong></td>
+</tr>
+<tr>
+<td><strong>Dropdown</strong></td>
+<td>A choice list (use <strong>Options…</strong>)</td>
+</tr>
+<tr>
+<td><strong>Signature field</strong></td>
+<td>A name-line widget in PDF readers</td>
+</tr>
+<tr>
+<td><strong>✨ Auto-detect Form Fields</strong></td>
+<td>Scans a flat/scanned form offline and auto-places text boxes, checkboxes, linked radio groups, and multiline boxes</td>
+</tr>
+</table>
+<p><strong>Shared ID tip:</strong> giving two text fields, checkboxes, or dropdowns the <strong>same field name</strong> makes them auto-populate together—both while filling here and in the saved PDF.</p>
+<p><strong>Scanned form tip:</strong> Run <strong>✨ Auto-detect Form Fields</strong> in Form mode to generate a first pass of fields on flat/scanned PDFs, then review, delete any extras, or press <strong>Ctrl+Z</strong> to undo all at once.</p>
+<p><strong>Save PDF</strong> keeps fields <strong>fillable</strong>. Editor annotations are flattened into the page.</p>
+<hr>
+<h2>Export Project vs Save PDF</h2>
 <table>
 <tr>
 <th></th>
-<th><strong>Save Project</strong> (<code>.gapdf</code>)</th>
+<th><strong>Export Project</strong> (<code>.gapdf</code>, <code>Ctrl+S</code>)</th>
 <th><strong>Save PDF</strong> (<code>.pdf</code>)</th>
 </tr>
 <tr>
 <td>When</td>
-<td>Still working</td>
+<td>Still working; want to reopen edits</td>
 <td>Sharing a finished file</td>
 </tr>
 <tr>
@@ -176,24 +280,47 @@
 <td>Stay editable here</td>
 <td>Stay <strong>fillable</strong> for others</td>
 </tr>
+<tr>
+<td>Password</td>
+<td>—</td>
+<td>Optional protect on export (not recoverable if forgotten)</td>
+</tr>
 </table>
-<p>After <strong>Save Project</strong>, the editor tries to reopen the file you just wrote and park it in the same tab (Chromium / PWA File System Access). Firefox Downloads cannot be read back — we reopen the bytes we built instead.</p>
-<p>There is no server autosave. Save Project often.</p>
+<p><strong>Save PDF</strong> keeps <strong>Erase text behind whiteout / blackout boxes</strong> checked by default so covered text cannot be highlighted or copied. Need to split or extract pages? Use <strong>File → Extract / Split Pages…</strong> to save individual PDFs (to a folder or <code>.zip</code>) or **Combine selected pages into a single <code>.pdf</code> file<strong>. Need a smaller file for email? Use </strong>File → Reduce File Size (.pdf)**.</p>
+<p>After <strong>Export Project</strong>, the editor tries to reopen the file you just wrote and park it in the same tab (Chromium / PWA File System Access). Firefox Downloads cannot be read back — we reopen the bytes we built instead.</p>
+<p>There is no server autosave. Export Project often.</p>
 <hr>
 <h2>OCR a scan</h2>
 <ol>
 <li>Open the scanned PDF.</li>
 <li>Click <strong>Scan OCR</strong> (or <strong>OCR</strong> on a narrow window).</li>
 <li>Wait it out; keep the tab open.</li>
-<li><strong>Save PDF</strong> so the recognized text is actually <em>in</em> the file (hidden, searchable). <strong>Save Project</strong> if you still want to edit and export later.</li>
+<li><strong>Save PDF</strong> so the recognized text is actually <em>in</em> the file (hidden, searchable). <strong>Export Project</strong> if you still want to edit and export later.</li>
 </ol>
 <p>Runs on your machine (English). Pages that already have a text layer may be skipped; hold <strong>Shift</strong> and click to force a rescan.</p>
 <hr>
-<h2>Fill a form</h2>
-<p><strong>Editor + Pointer</strong>, click the field. If you cannot type, you are probably in Form mode. Press <strong>E</strong> then <strong>V</strong>.</p>
+<h2>Signatures (two different things)</h2>
+<table>
+<tr>
+<th>Feature</th>
+<th>Where</th>
+<th>What it is</th>
+</tr>
+<tr>
+<td><strong>Insert Signature</strong></td>
+<td>Editor</td>
+<td>A <strong>picture</strong> of a signature (flattened on Save PDF)</td>
+</tr>
+<tr>
+<td><strong>Form: Signature field</strong></td>
+<td>Form to design, Editor to fill</td>
+<td>A <strong>name line</strong> with a local attestation</td>
+</tr>
+</table>
+<p>After you pick a cursive style, that <strong>name + ink</strong> is remembered on this device. <strong>Insert Signature</strong> / <strong>N</strong> then places it immediately. <strong>Shift+N</strong> opens the picker again. <strong>Clear saved signature</strong> is in the Tools menu (and <strong>Clear saved</strong> in the dialog).</p>
 <hr>
-<h2>Design a form</h2>
-<p><strong>Form</strong> workspace (<strong>F</strong>). Click-drag to place a field. <strong>Save PDF</strong> keeps fields fillable for other readers.</p>
+<h2>Print</h2>
+<p><strong>File → Print</strong> (or <strong>Ctrl+P</strong>) prepares pages and opens the browser print dialog. Form designer chrome is not printed as purple boxes.</p>
 <hr>
 <h2>If something is not working</h2>
 <table>
@@ -227,7 +354,7 @@
 <ul>
 <li>Shortcuts: <strong>?</strong> in the app</li>
 <li>Multi-tab / PWA notes: <a href="GUIDE-multi-doc-pwa.html">GUIDE-multi-doc-pwa.md</a></li>
-<li>Changelog: <a href="CHANGELOG-1.5.5.html">CHANGELOG-1.5.5.md</a></li>
+<li>Changelog: <a href="CHANGELOG-1.6.10.html">CHANGELOG-1.6.10.md</a></li>
 <li>Repo overview: <a href="../README.html">README.md</a></li>
 </ul>
   </article>

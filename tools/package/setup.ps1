@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
   Download vendor libs + Google Fonts, generate offline assets, and start the local SVC.
@@ -249,6 +249,18 @@ if (-not $SkipLibs) {
     Download-File -Url (Get-UrlList $Manifest.html2canvas) -Dest $dest
     Write-Ok $Manifest.html2canvas.dest
 
+    # --- jszip ---
+    Write-Host "  jszip ..."
+    $dest = Join-Path $AppRoot $Manifest.jszip.dest
+    Download-File -Url (Get-UrlList $Manifest.jszip) -Dest $dest
+    Write-Ok $Manifest.jszip.dest
+
+    # --- docx-preview ---
+    Write-Host "  docx-preview ..."
+    $dest = Join-Path $AppRoot $Manifest.docxPreview.dest
+    Download-File -Url (Get-UrlList $Manifest.docxPreview) -Dest $dest
+    Write-Ok $Manifest.docxPreview.dest
+
     # --- tesseract ---
     Write-Host "  tesseract.js ..."
     $tess = $Manifest.tesseract
@@ -413,6 +425,8 @@ $required = @(
     "lib/pdfjs/standard_fonts",
     "lib/pdf-lib/pdf-lib.min.js",
     "lib/html2canvas/html2canvas.min.js",
+    "lib/jszip/jszip.min.js",
+    "lib/docx-preview/docx-preview.min.js",
     "lib/tesseract/tesseract.min.js",
     "lib/tesseract/tes.worker.min.js",
     "lib/tesseract/tesseract-core-simd-lstm.wasm.js",

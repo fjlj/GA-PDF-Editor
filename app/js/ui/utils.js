@@ -11,7 +11,7 @@ window.checkIntersection = function(rect1, rect2) {
     );
 };
 
-// === Math & coordinates ===
+// --- Math & Coordinate Helpers ---
 window.getRelativeCoords = function(e, container) {
     const rect = container.getBoundingClientRect();
     const zoom = window.currentZoom || 1;
@@ -33,7 +33,7 @@ window.getMarqueeBounds = function(boxEl) {
     };
 };
 
-// Pull computed style bits off an element
+// ✨ THE MISSING STYLE EXTRACTOR
 window.getSpanStyles = function(span) {
     if (!span) return { font: "Roboto", size: 12, color: "#000000", weight: "400", lineHeight: "1.2" };
     const comp = window.getComputedStyle(span);
@@ -53,7 +53,7 @@ window.rgbToHex = function(rgb) {
     return "#" + arr.slice(0, 3).map(x => parseInt(x).toString(16).padStart(2, '0')).join('');
 };
 
-// === Viewport & scrolling ===
+// --- Viewport & Scrolling ---
 /** Soft tool-dropdown palette (less eye-searing than Material orange) */
 window.TOOL_SELECT_COLORS = {
     select: { bg: "#0af", fg: "#fff" },
@@ -118,7 +118,7 @@ window.setZoom = function(newZoom) {
     }
 };
 
-// === UI builders ===
+// --- UI Builders (DRY Improvements) ---
 window.createUIInput = function(type, val, title, width) {
     const input = document.createElement("input");
     input.type = type; 
@@ -128,7 +128,7 @@ window.createUIInput = function(type, val, title, width) {
     return input;
 };
 
-// === Selection ===
+// --- Selection Managers ---
 window.clearMultiSelection = function() {
     APP.multiSelectedItems.forEach(el => el.classList.remove("multi-selected"));
     APP.multiSelectedItems.clear();
@@ -172,14 +172,21 @@ window.clearActiveOverlay = function(skipGarbageCollection = false) {
     }
     if (APP.activeOverlay) {
         
-        // History replay: leave the node alone
+        // ✨ THE GARBAGE COLLECTOR: Bypass if told to by the History Engine,
+        // or if the box is a Stamp Edit / has an intentional fill or border!
         if (!skipGarbageCollection && APP.activeOverlay.classList.contains("textOverlay")) {
-            const textContent = APP.activeOverlay.querySelector(".textContent");
+            const isStamp = APP.activeOverlay.dataset && APP.activeOverlay.dataset.stampEdit === "1";
+            const bg = (APP.activeOverlay.style.backgroundColor || "").trim().toLowerCase();
+            const hasBg = !!(bg && bg !== "transparent" && !/^rgba\([^)]*,\s*0(?:\.0+)?\s*\)$/.test(bg));
+            const bStyle = (APP.activeOverlay.style.borderStyle || APP.activeOverlay.style.border || "").trim().toLowerCase();
+            const hasBorder = !!(bStyle && bStyle !== "none" && bStyle !== "0px" && !bStyle.startsWith("0px "));
+
+            const textContent = (!isStamp && !hasBg && !hasBorder) ? APP.activeOverlay.querySelector(".textContent") : null;
             if (textContent) {
                 const cleanText = textContent.innerText.replace(/\u200B/g, '').trim();
                 
                 if (cleanText === "") {
-                    // Still on the redo stack? keep it
+                    // ✨ THE MERCY RULE: Does this exact text box exist in the Redo Stack?
                     const targetEl = APP.activeOverlay;
                     const hasFutureHistory = window.historyEngine.redoStack.some(action => {
                         const targets = Array.isArray(action.target) ? action.target : [action.target];
@@ -231,10 +238,10 @@ window.setActiveOverlay = function(el) {
 };
 
 /**
- * Sync overlay chrome layout metrics:
- *  - --chrome-counter-rot  → keep toolbar/handles screen-upright when object rotates
- *  - --od-bt/br/bb/bl      → border widths so chrome anchors to the OUTER box (OD),
- *                            not the padding edge (which shrinks when stroke grows under border-box)
+ * Chrome layout metrics:
+ *  - --chrome-counter-rot  → toolbar/handles stay screen-upright when object rotates
+ *  - --od-bt/br/bb/bl      → border widths so chrome anchors to OUTER box (OD),
+ *                            not padding edge (shrinks when stroke grows under border-box)
  */
 window.syncOverlayChrome = function(overlay) {
     if (!overlay || !overlay.style) return;
@@ -265,7 +272,6 @@ window.syncOverlayChrome = function(overlay) {
     return { bt, br, bb, bl, angle: angle || 0 };
 };
 
-/** @deprecated alias — use syncOverlayChrome */
 window.syncOverlayChromeRotation = window.syncOverlayChrome;
 
 // Toolbar placement (flip/nudge so it stays visible)
@@ -276,7 +282,6 @@ window.adjustToolbarPosition = function(overlay) {
     const page = overlay.closest('.pageContainer');
     if (!controls || !page) return;
     
-    // Disable transitions momentarily
     const oldTransition = controls.style.transition;
     controls.style.transition = "none";
 
@@ -286,8 +291,7 @@ window.adjustToolbarPosition = function(overlay) {
         controls.style.display = "flex";
     }
     
-    // 1. Reset — anchor to OUTER diameter (padding edge + border), not the ID/padding box
-    //    Absolute % positions resolve against the padding box; add border widths to sit on OD.
+    // Anchor to OUTER diameter (padding edge + border), not the ID/padding box
     const bt = od.bt || 0;
     const bb = od.bb || 0;
     const bl = od.bl || 0;
@@ -297,10 +301,8 @@ window.adjustToolbarPosition = function(overlay) {
     controls.style.right = "auto";
     controls.style.marginLeft = "0px"; 
     
-    // Force DOM layout recalculation
     void controls.offsetWidth; 
     
-    // 2. Y-Axis Check (Still using screen coords here just to check if it hits the top UI header)
     const rect = controls.getBoundingClientRect();
     const viewerRect = APP.DOM.viewer.getBoundingClientRect();
     let flippedY = false;
@@ -312,24 +314,17 @@ window.adjustToolbarPosition = function(overlay) {
     }
     
     // Horizontal nudge if toolbar would hang off the page
-    // Because 'overlay' and 'page' scale together, their offsetWidth/offsetLeft 
-    // represent the true logical pixels of your document, ignoring the zoom completely.
-    // offsetLeft/offsetWidth are border-box (OD) coordinates.
     const overlayLeft = overlay.offsetLeft;
     const controlsWidth = controls.offsetWidth;
     const pageWidth = page.offsetWidth;
     
     let shiftX = 0;
-    
-    // Toolbar starts at OD left (left: -bl); spill check uses outer left
     const currentRightEdge = overlayLeft + controlsWidth;
     
-    // If it spills off the right edge of the PDF page, nudge it back
     if (currentRightEdge > pageWidth) {
-        shiftX = pageWidth - currentRightEdge; // This will be a negative number
+        shiftX = pageWidth - currentRightEdge;
     }
     
-    // Bulletproofing: Don't let the nudge push it off the left side of the PDF page
     if (overlayLeft + shiftX < 0) {
         shiftX = -overlayLeft; 
     }
@@ -356,23 +351,23 @@ window.sanitizeHTML = function(dirtyHTML) {
     const allowedTags = ['B', 'I', 'U', 'STRONG', 'EM', 'BR', 'SPAN', 'DIV','FONT']; 
     
     function cleanNode(node) {
-        // Text nodes are always safe
+        // 1. Text nodes are always safe
         if (node.nodeType === Node.TEXT_NODE) return;
         
-        // Destroy anything that isn't a standard element
+        // 2. Destroy anything that isn't a standard element (comments, etc.)
         if (node.nodeType !== Node.ELEMENT_NODE) {
             node.remove();
             return;
         }
         
-        // Destroy unapproved tags completely
+        // 3. Destroy unapproved tags completely (scripts, iframes, imgs, objects)
         if (!allowedTags.includes(node.tagName)) {
 			console.log("3_Removed: "+node.tagName);
             node.remove();
             return;
         }
         
-        // Scrub ALL attributes EXCEPT 'style'
+        // 4. Scrub ALL attributes EXCEPT 'style'
         const attributes = Array.from(node.attributes);
         attributes.forEach(attr => {
             if (attr.name !== 'style' && attr.name !== 'color') {
@@ -387,7 +382,7 @@ window.sanitizeHTML = function(dirtyHTML) {
             }
         });
         
-        // Recurse down the tree
+        // 5. Recurse down the tree
         const children = Array.from(node.childNodes);
         children.forEach(cleanNode);
     }

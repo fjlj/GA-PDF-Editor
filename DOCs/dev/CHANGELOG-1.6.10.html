@@ -1,0 +1,106 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<title>Changelog — v1.6.10 Port (1.5.14 → 1.6.10) — GA PDF Editor</title>
+<link rel="stylesheet" href="../assets/docs.css">
+</head>
+<body>
+<header class="top">
+  <div class="top-inner">
+    <a class="brand" href="../index.html">GA PDF Editor <span>· Docs</span></a>
+    <nav class="no-print">
+      <a href="../index.html">Index</a>
+      <a href="../CASE-STUDY.html">Case study</a>
+      
+      <button type="button" class="btn-print" onclick="window.print()">Print / PDF</button>
+    </nav>
+  </div>
+</header>
+<div class="wrap">
+  <div class="eyebrow">Development notes</div>
+  <p class="doc-meta"><strong>Source</strong> <code>dev/CHANGELOG-1.6.10.md</code></p>
+  <article>
+<h1>Changelog — v1.6.10 Port (1.5.14 → 1.6.10)</h1>
+<p><strong>Product:</strong> <code>1.6.10</code>  </p>
+<p><strong>Cache-bust:</strong> <code>app/config.js</code> → <code>1.6.10-ga-port</code>  </p>
+<p><strong>Date:</strong> 2026-12-12  </p>
+<p><strong>Owner:</strong> Give Academy LLC</p>
+<p>Complete release notes for the <strong>GA PDF Editor v1.6.10</strong> feature &amp; bug-fix port (from <code>1.5.14</code>).</p>
+<hr>
+<h2>1.6.10 — Security escaping, export/Find fixes, Undo/Redo rebinding &amp; rotate polish</h2>
+<ul>
+<li>**Security (<code>innerHTML</code> escaping):** escaped untrusted query/filename strings before passing them into <code>customAlert</code> / <code>customConfirm</code> in <code>find.js</code> and <code>host-bridge.js</code>.</li>
+<li><strong>Export &amp; multi-tab Find fixes:</strong> hid temporary <code>.ga-find-hit</code> and <code>.selection-marquee</code> boxes during <code>html2canvas</code> PDF and JPEG snip exports (<code>io.js</code>, <code>snippet.js</code>), and refreshed/scoped active Find matches when switching tabs (<code>workspace.js</code>, <code>find.js</code>).</li>
+<li><strong>Undo/Redo overlay rebinding:</strong> updated <code>processor.js</code> (<code>insertFromSnapshot</code>) to call <code>rebindOverlayChrome</code> on reconstructed overlays (restoring <code>.deleteHandle</code> and <code>.textControls</code> listeners after Undo/Redo) while keeping <code>.shape-erase</code> non-draggable.</li>
+<li><strong>Duplicate &amp; Rotate page polish:</strong> prevented <code>rebindOverlayChrome</code> (<code>clipboard.js</code>) from adding interactive handles to <code>.shape-erase</code> patches during Duplicate Page (<code>⧉</code>), preserved <code>customPageName</code> on duplicated pages (<code>thumbnails.js</code>), and rotated directional overlays (<code>arrow</code>, <code>ink</code>, <code>line</code>) and swapped axis-aligned <code>erase</code>/<code>highlight</code>/<code>redact</code> dimensions on 90&#176;/270&#176; page rotation (<code>renderer.js</code>).</li>
+</ul>
+<h2>1.6.8 — Erase Area (<code>W</code>), Header/Footer Logo &amp; modal fixes</h2>
+<ul>
+<li>**Erase Area (<code>W</code>) tool:** drags a selection box, samples the surrounding background color from the page canvas, and places a locked, non-interactive patch (<code>z-index: 5</code>, <code>pointer-events: none</code>) underneath interactive overlays so you can type, draw, or place form fields right over erased areas (removable via <code>Ctrl+Z</code>, persisted in <code>.gapdf</code>, flattened on Save PDF/Print, and included in <strong>Erase text behind whiteout / blackout boxes</strong>).</li>
+<li><strong>Header / Footer Logo &amp; Page 1 only scope:</strong> added <strong>Add Header / Footer Logo</strong> (with <strong>Choose Logo…</strong>, device-local IndexedDB persistence + <strong>Clear</strong>, 6 header/footer positions defaulting to Top Right, height/margin controls, and <code>.gapdf</code> <code>pageDecoration</code> preservation for <strong>Remove Existing</strong>) and a <strong>Page 1 only</strong> scope option inside <strong>Page Numbers, Headers &amp; Watermark…</strong>.</li>
+<li><strong>Menu label cleanup:</strong> shortened <strong>New Blank Document</strong> and <strong>Add Blank Page</strong> labels in the File menu and Pages sidebar.</li>
+<li><strong>Modal fixes:</strong> disabled accidental dragging of full-screen backdrop modals (<code>makeModalDraggable</code> skips <code>.drop-modal-content</code> overlays) and raised <code>#alertModal</code>, <code>#confirmModal</code>, <code>#passwordModal</code>, and <code>#saveAsModal</code> (<code>z-index: 1000010</code>) so alerts spawned from modals never open behind them.</li>
+</ul>
+<h2>1.6.7 — Find bar, Plain Text stamp, rotate handles &amp; cleaner badges</h2>
+<ul>
+<li>**Find bar positioning &amp; toggle (<code>Ctrl+F</code>):** raised <code>#findBar</code> and <code>#zoomMenuPopover</code> above the top bar (<code>z-index: 100005</code>), positioned <code>#findBar</code> dynamically below <code>#headerBar</code>/<code>#docTabBar</code>, and made pressing <code>Ctrl+F</code> while <code>#findBar</code> is open toggle it closed.</li>
+<li><strong>Plain text stamp style:</strong> added <strong>Plain text (no border)</strong> (<code>#stampPlainCheck</code>) and a <code>Plain Text</code> preset in **Stamp / Date (<code>K</code>)**, defaulting to <code>#000000</code> unangled clean text without a box border.</li>
+<li><strong>Arrow / Line / Ink rotate handle:</strong> moved <code>.shape-arrow .rotateHandle</code>, <code>.shape-line .rotateHandle</code>, and <code>.shape-ink .rotateHandle</code> to the right midline so the rotate handle no longer overlaps the top thickness/color controls.</li>
+<li><strong>Extract / Split Pages &amp; cleaner page badges:</strong> shortened <code>#splitPagesList</code> (<code>max-height: 112px</code>, ~3–4 rows) and simplified page labels so thumbnails and chips show clean <code>Page N</code> badges (double-click <code>Page N</code> to add or clear an optional custom label).</li>
+</ul>
+<h2>1.6.6 — Find (<code>Ctrl+F</code>), Arrow/Ink, Rubber Stamps, Headers/Watermark, Combine &amp; Zoom Fit</h2>
+<ul>
+<li>**Find in Document (<code>Ctrl+F</code>):** added a floating search bar (<code>js/features/find.js</code>) with case-sensitive toggle, Next/Prev (<code>Enter</code>/<code>Shift+Enter</code>, <code>Esc</code>), and one-click <strong>Highlight All</strong> and <strong>Redact All</strong> across every page (with single-step undo).</li>
+<li>**Arrow (<code>A</code>) &amp; Pen / Ink (<code>P</code>) tools:** added directional arrows and freehand ink markup (<code>js/overlays/shapes.js</code>) with color/thickness controls, resize, rotate, copy/paste, <code>.gapdf</code> persistence, and PDF export.</li>
+<li>**Rubber Stamps &amp; Date Stamps (<code>K</code>):** added <code>js/features/stamps.js</code> with presets (<code>APPROVED</code>, <code>DRAFT</code>, <code>CONFIDENTIAL</code>, <code>COPY</code>, <code>PAID</code>, <code>VOID</code>, <code>FINAL</code>, <code>REVIEWED</code>, <code>✓ Check</code>, <code>✗ Cross</code>, <code>Today&#39;s Date</code>), custom text, optional today&#39;s date line, color picker, and <code>-12&#176;</code> angle toggle.</li>
+<li><strong>Page Numbers, Headers &amp; Footers, and Watermark:</strong> added <strong>File → 🔖 Page Numbers, Headers &amp; Watermark…</strong> supporting <code>{page}</code> / <code>{total}</code> tokens, font size/color, diagonal watermark text &amp; opacity, all-or-selected pages, and single-step undo.</li>
+<li><strong>Combine Selected Pages &amp; bulk page actions:</strong> added **Combine selected pages into a single <code>.pdf</code> file<strong> in </strong>Extract / Split Pages…<strong>, plus per-page </strong>Duplicate (<code>⧉</code>)<strong> and bulk </strong>Delete Selected (<code>🗑️</code>)** in the Pages sidebar.</li>
+<li><strong>Zoom Fit &amp; Jump-to-Page:</strong> added a clickable zoom percentage menu (**Fit Width <code>0</code><strong>, </strong>Fit Page <code>Shift+0</code><strong>, presets) and </strong>Jump to Page (<code>Ctrl+G</code>)** via popover or clicking the bottom-right <code>Page X / Y</code> indicator.</li>
+<li><strong>Cleanup:</strong> removed the unused <strong>Toggle Smoothing</strong> option and silenced the benign missing-project-state console notice on newly created blank documents.</li>
+</ul>
+<h2>1.6.5 — Smart word/value highlight &amp; Blank Documents / Pages</h2>
+<ul>
+<li><strong>Smart single-click word/value highlight:</strong> single-clicking in **Highlight (<code>H</code>)** smart-highlights the clicked word or structured value (e.g., <code>$123,000.23</code>, dates, emails); click-and-drag highlights all words in the selection.</li>
+<li><strong>New Blank Document &amp; Add Blank Page:</strong> added <strong>File → New Blank Document</strong>, <strong>File → Add Blank Page</strong>, and <strong>+ Add Blank Page</strong> in the Pages sidebar.</li>
+</ul>
+<h2>1.6.3–1.6.4 — Highlight (<code>H</code>), Extract / Split Pages &amp; cache fixes</h2>
+<ul>
+<li>**Highlight tool (<code>H</code>):** added a semi-transparent text highlighter with customizable color and opacity, undo/redo, <code>.gapdf</code> persistence, and PDF export.</li>
+<li><strong>Extract / Split Pages:</strong> added page selection checkboxes (<code>Shift+Click</code> range) in the Pages sidebar and <strong>File → Extract / Split Pages…</strong> modal supporting page ranges (<code>1-3, 5, 8-10</code>), folder output, and <code>.zip</code> archive export (via vendored <code>JSZip</code>).</li>
+<li><strong>Bug fixes:</strong> fixed blank canvas when undoing page deletion, fixed Split Pages modal centering/scrolling, and tightened <code>sw.js</code> <code>no-cache</code> GET pass-through.</li>
+</ul>
+<h2>1.6.2 — Offline Auto-detect Form Fields</h2>
+<ul>
+<li><strong>Offline Auto-detect Form Fields:</strong> added <code>js/features/form-detect.js</code> to scan flat/scanned PDFs locally and auto-place text boxes, date lines, checkboxes, linked radio groups, and multiline boxes with single-step <code>Ctrl+Z</code> undo.</li>
+<li><strong>Form toolbar stacking fix:</strong> kept the active form field options toolbar above sibling fields in Form mode.</li>
+</ul>
+<h2>1.6.0–1.6.1 — Excel/CSV import, Snip to JPEG, Shared Form IDs &amp; Borderless Whiteout</h2>
+<ul>
+<li><strong>Excel / CSV import &amp; combine:</strong> File → Open / Append, Pages → Insert, and drag-and-drop now accept <code>.xlsx</code>, <code>.xlsm</code>, <code>.xls</code>, and <code>.csv</code> alongside PDF and <code>.docx</code> (offline conversion via <code>JSZip</code> + <code>html2canvas</code> + <code>pdf-lib</code> with searchable invisible text layer).</li>
+<li>**Snip to JPEG (<code>J</code>):<strong> added </strong>📷 Snip to JPEG (J)** to crop any region of a page (including annotations) and save directly as a <code>.jpg</code> file.</li>
+<li><strong>Auto-populating shared form field IDs:</strong> fillable text, checkbox, and dropdown fields sharing the same field name within a document now auto-populate together while filling and export as a single shared AcroForm field in the saved PDF.</li>
+<li><strong>Borderless whiteout &amp; covered-text removal:</strong> newly drawn rectangles now default to <strong>white fill with No Border</strong>; added a <strong>No Border</strong> toggle and <code>0</code> stroke width support; fixed transparent-PNG alpha-fringe halos (<code>defringeTransparentCanvas</code>); preserved blank <strong>Stamp Edit</strong> whiteout boxes; and added <strong>&quot;Erase text behind whiteout / blackout boxes&quot;</strong> (checked by default) on Save PDF so covered native text cannot be highlighted or copied.</li>
+<li><strong>Page navigation polish:</strong> added a bottom-right floating <code>Page X / Y</code> indicator that fades in/out while scrolling, <code>Page N</code> badges on thumbnails in the <strong>Pages</strong> sidebar, and <code>(p. N)</code> page badges in the <strong>History</strong> list.</li>
+</ul>
+<h2>1.5.50–1.5.57 — Reduce File Size (client-side PDF optimizer) &amp; Save UX</h2>
+<ul>
+<li>**Reduce File Size (<code>js/features/pdf-optimize.js</code>):<strong> added </strong>File → 🗜️ Reduce File Size (.pdf)<strong> with </strong>Balanced<strong>, </strong>Compact<strong>, </strong>Ultra-Compact<strong>, </strong>High Quality<strong>, and </strong>Lossless Only<strong> presets, </strong>Smart B&amp;W + Color Patches (Mini-MRC)<strong> (2-bit anti-aliased Flate text + tight color JPEG patches), </strong>Smart Auto-Color**, <code>/ICCBased</code> color-space support, <strong>Force grayscale</strong>, object stream packing, and QPDF lossless optimization with a Before → After size report.</li>
+<li><strong>File menu &amp; modal polish:</strong> centered <code>#optimizePdfModal</code>, renamed <strong>Save PDF (.pdf)</strong> and <strong>Export Project (.gapdf) (Ctrl+S)</strong>, and streamlined Save PDF defaults (Standard 2x).</li>
+</ul>
+<h2>1.5.46–1.5.49 — Page Rotation, DOCX Import, Print Fix, Saved Signatures &amp; <code>/GAProject</code></h2>
+<ul>
+<li><strong>Page rotation:</strong> added per-page <strong>↺ / ↻</strong> 90&#176; buttons and <strong>↺ Rotate All / ↻ Rotate All</strong> in the Pages sidebar, updating geometry, overlays, text/annotation layers, and <code>/Rotate</code> on export/print.</li>
+<li>**Offline Word (<code>.docx</code>) import &amp; combine:** File → Open / Append, Pages → Insert, and drag-and-drop accept <code>.docx</code> files (converted locally via vendored <code>docx-preview</code> + <code>html2canvas</code> + <code>pdf-lib</code> with searchable text layer).</li>
+<li><strong>PWA &quot;Open as New Tab&quot; deadlock fix:</strong> eliminated startup session-restore <code>requestPermission()</code> hangs so <strong>Open as New Tab</strong> works reliably.</li>
+<li><strong>Print pipeline &amp; scaling:</strong> awaits image decode, keeps <code>blob:</code> URLs alive until <code>afterprint</code>, routes <code>Ctrl+P</code>, clones filled form fields, and sizes pages in exact PDF points (<code>pt</code>).</li>
+<li><strong>Saved ready-to-stamp signature:</strong> remembers typed name + cursive ink in IndexedDB (<code>ga-pdf-editor-prefs</code>) for one-click **Insert Signature (<code>N</code>)**; <code>Shift+N</code> reopens the picker; <strong>Clear saved signature</strong> removes it.</li>
+<li>**<code>/GAProject</code> catalog state &amp; seal:** added <code>js/core/project-state.js</code> and <code>js/core/project-crypto.js</code> for catalog-embedded <code>/GAProject</code> schema + cryptographic seal verification (with legacy <code>---GA-SAVE-STATE---</code> trailer fallback).</li>
+</ul>
+  </article>
+  <p class="footer-note">Same visual language as the field journal / case study. Chrome / Edge: <strong>Print — Save as PDF</strong> (enable background graphics to keep the dark theme).</p>
+</div>
+</body>
+</html>

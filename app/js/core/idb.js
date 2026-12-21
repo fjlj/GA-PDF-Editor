@@ -9,6 +9,7 @@
         return new Promise((resolve, reject) => {
             const req = indexedDB.open(dbName, version);
             req.onerror = () => reject(req.error || new Error("IDB open failed"));
+            req.onblocked = () => reject(new Error("IDB open blocked"));
             req.onupgradeneeded = () => {
                 const db = req.result;
                 if (!db.objectStoreNames.contains(storeName)) {
@@ -74,10 +75,20 @@
         createKv,
         /**
          * Default app session store (names from GA_CONFIG).
+         * Tab list + PDF byte cache — dismissed independently of prefs.
          */
         sessionStore() {
             const name = global.gaConfig ? global.gaConfig("sessionDbName", "ga-pdf-editor-session") : "ga-pdf-editor-session";
             const ver = global.gaConfig ? global.gaConfig("sessionDbVersion", 1) : 1;
+            return createKv(name, ver, "kv");
+        },
+        /**
+         * Device-local preferences (saved signature name, etc.).
+         * Separate DB so session restore dismiss / tab close does not wipe them.
+         */
+        prefsStore() {
+            const name = global.gaConfig ? global.gaConfig("prefsDbName", "ga-pdf-editor-prefs") : "ga-pdf-editor-prefs";
+            const ver = global.gaConfig ? global.gaConfig("prefsDbVersion", 1) : 1;
             return createKv(name, ver, "kv");
         }
     };

@@ -51,6 +51,14 @@ powershell -ExecutionPolicy Bypass -File .\tools\setup.ps1</code></pre>
 <td>jsDelivr <code>html2canvas@1.4.1</code></td>
 </tr>
 <tr>
+<td><code>lib/jszip/</code></td>
+<td><code>jszip.min.js</code> (split-pages ZIP &amp; <code>.xlsx</code> import)</td>
+</tr>
+<tr>
+<td><code>lib/docx-preview/</code></td>
+<td><code>docx-preview.min.js</code> (offline <code>.docx</code> import)</td>
+</tr>
+<tr>
 <td><code>lib/tesseract/</code></td>
 <td>jsDelivr tesseract.js 5.x + eng.traineddata + <strong>file:// embeds</strong></td>
 </tr>
@@ -70,7 +78,7 @@ powershell -ExecutionPolicy Bypass -File .\tools\setup.ps1</code></pre>
 <p>[<code>@neslinesli93/qpdf-wasm</code>](https://www.npmjs.com/package/@neslinesli93/qpdf-wasm)</p>
 <p>(qpdf CLI compiled with Emscripten). The app already used that build; the only</p>
 <p>local tweak is exposing <code>window.QpdfModule</code> for classic <code>&lt;script&gt;</code> tags</p>
-<p>(the vendored comment used to name a different product).</p>
+<p>(comment in-tree still said “CCS PDF Editor”).</p>
 <p><code>setup.ps1</code> downloads it automatically and regenerates <code>qpdf.wasm.embed.js</code></p>
 <p>for <code>file://</code> offline use. Optional override:</p>
 <pre><code>.\tools\setup.ps1 -QpdfSource C:\path\to\folder\with\qpdf.js+qpdf.wasm</code></pre>

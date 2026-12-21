@@ -238,6 +238,23 @@ if (window.GaProcessor) {
     window.GaProcessor.register("LEGACY_CLOSURE", function () { /* intentional no-op */ });
 }
 
+function getPageBadgeForInstruction(inst) {
+    if (!inst) return "";
+    const label = String(inst.name || inst.opcode || "");
+    if (/\bpage\s+\d+|\bp\.\s*\d+/i.test(label)) return "";
+    const el = resolveTargetEl(inst);
+    if (!el) return "";
+    const wrapper = el.classList && el.classList.contains("pageWrapper")
+        ? el
+        : (el.closest ? el.closest(".pageWrapper") : null);
+    if (!wrapper) return "";
+    const viewer = (window.APP && APP.DOM && APP.DOM.viewer) || document.getElementById("viewer");
+    if (!viewer || !viewer.contains(wrapper)) return "";
+    const wrappers = Array.from(viewer.querySelectorAll(".pageWrapper"));
+    const idx = wrappers.indexOf(wrapper);
+    return idx >= 0 ? ` (p. ${idx + 1})` : "";
+}
+
 window.updateHistoryUI = function () {
     if (!historyList) return;
     historyList.innerHTML = "";
@@ -245,7 +262,7 @@ window.updateHistoryUI = function () {
         const li = document.createElement("div");
         li.className = "history-item future-state";
         const rec = window.historyEngine.redoStack[i];
-        li.innerText = "Redo: " + (rec.name || rec.opcode || "Edit");
+        li.innerText = "Redo: " + (rec.name || rec.opcode || "Edit") + getPageBadgeForInstruction(rec);
         const stepsToJump = window.historyEngine.redoStack.length - i;
         li.onclick = () => {
             for (let s = 0; s < stepsToJump; s++) window.historyEngine.redo();
@@ -260,7 +277,7 @@ window.updateHistoryUI = function () {
         const li = document.createElement("div");
         li.className = "history-item past-state";
         const rec = window.historyEngine.undoStack[i];
-        li.innerText = rec.name || rec.opcode || "Edit";
+        li.innerText = (rec.name || rec.opcode || "Edit") + getPageBadgeForInstruction(rec);
         const stepsToJump = window.historyEngine.undoStack.length - i;
         li.onclick = () => {
             for (let s = 0; s < stepsToJump; s++) window.historyEngine.undo();

@@ -1,6 +1,6 @@
 GA PDF Editor - package
 =======================
-Version: 1.5.14
+Version: 1.6.10
 Built:   2026-07-31
 
 SLIM package (libs + fonts not included).

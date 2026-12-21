@@ -6,12 +6,12 @@ window.sortTextLayerDOM = function(layer) {
     const spans = Array.from(layer.querySelectorAll("span"));
     const spanData = spans.map(span => {
         const rect = span.getBoundingClientRect();
-        // word center Y for line grouping
+        // ✨ FIX 1: Calculate the vertical center of the word for perfect line grouping
         return { el: span, y: rect.top, x: rect.left, centerY: rect.top + (rect.height / 2) };
     });
 
     spanData.sort((a, b) => {
-        // sort by center; 12px slop for uneven OCR lines
+        // ✨ FIX 2: Sort by center, with a generous 12px threshold for wavy/sloppy OCR lines
         if (Math.abs(a.centerY - b.centerY) < 12) return a.x - b.x;
         return a.centerY - b.centerY;
     });
@@ -19,7 +19,7 @@ window.sortTextLayerDOM = function(layer) {
 };
 
 /**
- * @param {*} pdf
+ * @param {import('pdfjs-dist').PDFDocumentProxy} pdf
  * @param {number} pageNum
  * @param {HTMLElement} [targetViewer] pin destination pane (multi-tab safe)
  */
@@ -40,7 +40,7 @@ window.renderPage = async function(pdf, pageNum, targetViewer) {
 
     // Canvas — do not burn widget appearances into pixels (interactive AnnotationLayer handles forms)
     const canvas = document.createElement("canvas");
-    canvas.className = "pageCanvas" + (APP.isPixelated ? " render-pixelated" : "");
+    canvas.className = "pageCanvas";
     canvas.width = viewport2x.width; canvas.height = viewport2x.height;
     canvas.style.width = "100%"; canvas.style.height = "100%";
     const ctx = canvas.getContext("2d");
@@ -75,15 +75,16 @@ window.renderPage = async function(pdf, pageNum, targetViewer) {
 	wrapper.dataset.originalPageNum = pageNum;
     wrapper.dataset.pageId = `${pdf.fingerprints[0]}_page_${pageNum}`;
     wrapper.dataset.baseWidth = baseWidth; wrapper.dataset.baseHeight = baseHeight;
-    // PDF /Rotate and page.view — export inverts this viewport so widgets
-    // land on the printed lines (crop origin and rotation included).
+    // PDF /Rotate (0|90|180|270) — needed so Save PDF can re-orient flattened overlays
     try {
         wrapper.dataset.pageRotate = String(
-            (page.rotate != null ? page.rotate : (viewport1x && viewport1x.rotation)) || 0
+            (page.rotate != null ? page.rotate : (page.getViewport && page.getViewport({ scale: 1 }).rotation)) || 0
         );
     } catch (_) {
         wrapper.dataset.pageRotate = "0";
     }
+    // PDF.js page.view is the CropBox∩MediaBox the widgets were laid out in.
+    // Export must invert that box (origin may not be 0,0) or fields shift.
     try {
         if (page.view && page.view.length >= 4) {
             wrapper.dataset.viewBox = [
@@ -135,6 +136,7 @@ window.renderPage = async function(pdf, pageNum, targetViewer) {
         console.warn("Annotation layer failed:", e);
     }
 
+    // Ensure container stays under wrapper (annotation path may re-parent)
     if (wrapper.parentNode !== viewer) {
         viewer.appendChild(wrapper);
     }
@@ -142,7 +144,7 @@ window.renderPage = async function(pdf, pageNum, targetViewer) {
         wrapper.appendChild(container);
     }
 
-    // return page wrapper
+    // ✨ THE UPGRADE: Return the wrapper (the top-level page element)
     return wrapper;
 };
 
@@ -153,9 +155,210 @@ window.gcSourcePdfBuffers = function() {
     document.querySelectorAll(".pageWrapper[data-pdf-fingerprint]").forEach((w) => {
         if (w.dataset.pdfFingerprint) used.add(w.dataset.pdfFingerprint);
     });
+    if (window.GaProcessor && typeof window.GaProcessor.getPreservedNodes === "function") {
+        window.GaProcessor.getPreservedNodes().forEach((w) => {
+            if (w && w.dataset && w.dataset.pdfFingerprint) used.add(w.dataset.pdfFingerprint);
+        });
+    }
     Object.keys(window.sourcePdfBuffers).forEach((key) => {
         if (!used.has(key)) delete window.sourcePdfBuffers[key];
     });
+};
+
+/**
+ * Defensive fallback: re-render a pageWrapper's canvas if it was restored from HTML without pixels.
+ */
+window.rehydratePageWrapperCanvas = async function(wrapper) {
+    if (!wrapper || !wrapper.dataset) return;
+    const fp = wrapper.dataset.pdfFingerprint;
+    const origNum = parseInt(wrapper.dataset.originalPageNum, 10);
+    const rot = parseInt(wrapper.dataset.pageRotate, 10) || 0;
+    const rawBytes = fp && window.sourcePdfBuffers && window.sourcePdfBuffers[fp];
+    const canvas = wrapper.querySelector("canvas.pageCanvas");
+    if (!rawBytes || !Number.isFinite(origNum) || origNum < 1 || !canvas || !window.pdfjsLib) return;
+    try {
+        const pdf = await pdfjsLib.getDocument({ data: rawBytes.slice(0) }).promise;
+        const page = await pdf.getPage(origNum);
+        const vp2 = page.getViewport({ scale: 2, rotation: rot });
+        canvas.width = vp2.width;
+        canvas.height = vp2.height;
+        const ctx = canvas.getContext("2d");
+        const annMode = (pdfjsLib.AnnotationMode && pdfjsLib.AnnotationMode.DISABLE != null)
+            ? pdfjsLib.AnnotationMode.DISABLE
+            : 0;
+        await page.render({
+            canvasContext: ctx,
+            viewport: vp2,
+            intent: "display",
+            annotationMode: annMode
+        }).promise;
+        if (typeof window.syncPageThumbnails === "function") {
+            window.syncPageThumbnails();
+        }
+    } catch (e) {
+        console.warn("[rehydratePageWrapperCanvas] failed:", e && e.message ? e.message : e);
+    }
+};
+
+/**
+ * Rotate a single rendered page 90° CW (+90), 90° CCW (-90), or 180°.
+ * Updates canvas pixels immediately, updates wrapper/container geometry + pageRotate,
+ * shifts existing overlays to match, and best-effort refreshes text/annotation layers.
+ */
+window.rotatePageWrapper = async function(wrapper, deltaDegrees, opts) {
+    if (!wrapper) return;
+    const container = wrapper.querySelector(".pageContainer");
+    const canvas = container && container.querySelector("canvas.pageCanvas");
+    if (!container || !canvas) return;
+
+    const normDelta = ((Math.round(Number(deltaDegrees) || 0) % 360) + 360) % 360;
+    if (normDelta === 0) return;
+
+    const oldW = parseFloat(wrapper.dataset.baseWidth) || container.offsetWidth || 612;
+    const oldH = parseFloat(wrapper.dataset.baseHeight) || container.offsetHeight || 792;
+    const swap = (normDelta === 90 || normDelta === 270);
+    const newW = swap ? oldH : oldW;
+    const newH = swap ? oldW : oldH;
+
+    const oldRot = parseInt(wrapper.dataset.pageRotate, 10) || 0;
+    const newRot = (((oldRot + normDelta) % 360) + 360) % 360;
+
+    // 1. Rotate canvas pixels immediately on an offscreen buffer
+    const tmp = document.createElement("canvas");
+    tmp.width = canvas.width;
+    tmp.height = canvas.height;
+    const tmpCtx = tmp.getContext("2d");
+    tmpCtx.drawImage(canvas, 0, 0);
+
+    canvas.width = swap ? tmp.height : tmp.width;
+    canvas.height = swap ? tmp.width : tmp.height;
+    const ctx = canvas.getContext("2d");
+    ctx.save();
+    ctx.translate(canvas.width / 2, canvas.height / 2);
+    ctx.rotate((normDelta * Math.PI) / 180);
+    ctx.drawImage(tmp, -tmp.width / 2, -tmp.height / 2);
+    ctx.restore();
+
+    // 2. Update page geometry + rotation metadata
+    wrapper.dataset.pageRotate = String(newRot);
+    wrapper.dataset.baseWidth = String(newW);
+    wrapper.dataset.baseHeight = String(newH);
+
+    const zoom = window.currentZoom || 1;
+    container.style.width = newW + "px";
+    container.style.height = newH + "px";
+    wrapper.style.width = (newW * zoom) + "px";
+    wrapper.style.height = (newH * zoom) + "px";
+
+    const textLayerDiv = container.querySelector(".textLayer");
+    if (textLayerDiv) {
+        textLayerDiv.style.width = newW + "px";
+        textLayerDiv.style.height = newH + "px";
+    }
+
+    // 3. Transform existing overlays' positions & orientation around the rotated page
+    container.querySelectorAll(".overlayImg, .textOverlay, .shapeOverlay, .formFieldOverlay").forEach((ov) => {
+        const left = parseFloat(ov.style.left) || 0;
+        const top = parseFloat(ov.style.top) || 0;
+        const w = parseFloat(ov.style.width) || ov.offsetWidth || 0;
+        const h = parseFloat(ov.style.height) || ov.offsetHeight || 0;
+        const cx = left + w / 2;
+        const cy = top + h / 2;
+        let ncx = cx, ncy = cy;
+        if (normDelta === 90) {
+            ncx = oldH - cy;
+            ncy = cx;
+        } else if (normDelta === 270) {
+            ncx = cy;
+            ncy = oldW - cx;
+        } else if (normDelta === 180) {
+            ncx = oldW - cx;
+            ncy = oldH - cy;
+        }
+
+        const rotMatch = (ov.style.transform || "").match(/rotate\(([-\d.]+)deg\)/i);
+        const curDeg = rotMatch ? (parseFloat(rotMatch[1]) || 0) : 0;
+        const isAxisBox = !rotMatch && (
+            ov.classList.contains("shape-erase")
+            || ov.classList.contains("shape-highlight")
+            || (ov.dataset && ov.dataset.redact === "1")
+        );
+
+        if (isAxisBox && (normDelta === 90 || normDelta === 270)) {
+            ov.style.width = h + "px";
+            ov.style.height = w + "px";
+            ov.style.left = (ncx - h / 2) + "px";
+            ov.style.top = (ncy - w / 2) + "px";
+        } else {
+            ov.style.left = (ncx - w / 2) + "px";
+            ov.style.top = (ncy - h / 2) + "px";
+            if (rotMatch || ov.classList.contains("shape-arrow") || ov.classList.contains("shape-ink") || ov.classList.contains("shape-line")) {
+                const nextDeg = (((curDeg + normDelta) % 360) + 360) % 360;
+                ov.style.transformOrigin = ov.style.transformOrigin || "center";
+                if (rotMatch) {
+                    ov.style.transform = ov.style.transform.replace(/rotate\(([-\d.]+)deg\)/i, `rotate(${nextDeg}deg)`);
+                } else if (nextDeg) {
+                    ov.style.transform = ((ov.style.transform || "") + ` rotate(${nextDeg}deg)`).trim();
+                }
+                if (typeof window.syncOverlayChrome === "function") window.syncOverlayChrome(ov);
+            }
+        }
+    });
+
+    // 4. Best-effort re-render textLayer + annotationLayer at new rotation from source PDF bytes
+    try {
+        const fp = wrapper.dataset.pdfFingerprint;
+        const origNum = parseInt(wrapper.dataset.originalPageNum, 10);
+        const rawBytes = fp && window.sourcePdfBuffers && window.sourcePdfBuffers[fp];
+        if (rawBytes && Number.isFinite(origNum) && origNum >= 1 && window.pdfjsLib) {
+            const pdf = await pdfjsLib.getDocument({ data: rawBytes.slice(0) }).promise;
+            const page = await pdf.getPage(origNum);
+            const vp1 = page.getViewport({ scale: 1, rotation: newRot });
+
+            if (textLayerDiv) {
+                textLayerDiv.innerHTML = "";
+                textLayerDiv.style.width = vp1.width + "px";
+                textLayerDiv.style.height = vp1.height + "px";
+                if (pdfjsLib.TextLayer) {
+                    const tl = new pdfjsLib.TextLayer({
+                        textContentSource: page.streamTextContent(),
+                        container: textLayerDiv,
+                        viewport: vp1
+                    });
+                    await tl.render();
+                    window.sortTextLayerDOM(textLayerDiv);
+                }
+            }
+            const oldAnn = container.querySelector(".annotationLayer");
+            if (oldAnn) oldAnn.remove();
+            if (typeof window.renderPageAnnotationLayer === "function") {
+                await window.renderPageAnnotationLayer(pdf, page, origNum, container, vp1);
+            }
+        }
+    } catch (e) {
+        console.warn("[rotatePageWrapper] layer refresh skipped:", e && e.message ? e.message : e);
+    }
+
+    if (!(opts && opts.skipThumbSync) && typeof window.syncPageThumbnails === "function") {
+        window.syncPageThumbnails();
+    }
+};
+
+/**
+ * Rotate all pages in the active document by deltaDegrees (+90 CW or -90 CCW).
+ */
+window.rotateAllPages = async function(deltaDegrees) {
+    const viewer = (window.APP && APP.DOM && APP.DOM.viewer) || document.getElementById("viewer");
+    if (!viewer) return;
+    const wrappers = Array.from(viewer.querySelectorAll(".pageWrapper"));
+    if (!wrappers.length) return;
+
+    for (const w of wrappers) {
+        await window.rotatePageWrapper(w, deltaDegrees, { skipThumbSync: true });
+    }
+    if (typeof window.syncPageThumbnails === "function") {
+        window.syncPageThumbnails();
+    }
 };
 
 /**
@@ -167,7 +370,7 @@ window.gcSourcePdfBuffers = function() {
  */
 window.renderPDF = async function(arrayBuffer, append = false, opts) {
     const options = (opts && typeof opts === "object") ? opts : {};
-    // Pin the pane once. After awaits, APP.DOM.viewer is a liar (restore races).
+    // Pin once — never re-read APP.DOM.viewer after awaits (restore/open race).
     const targetViewer = options.viewer
         || (APP.DOM && APP.DOM.viewer)
         || document.getElementById("viewer");
@@ -178,8 +381,11 @@ window.renderPDF = async function(arrayBuffer, append = false, opts) {
     const isActiveViewer = !!(APP.DOM && APP.DOM.viewer === targetViewer);
 
     if (!append) {
+        if (targetViewer.id && window.GaProcessor && typeof window.GaProcessor.clearPreservedNodesForParent === "function") {
+            window.GaProcessor.clearPreservedNodesForParent(targetViewer.id);
+        }
         targetViewer.innerHTML = "";
-        // Nuke undo only for the active tab — not every secret pane in the dungeon
+        // Only reset live history when replacing the *active* document
         if (isActiveViewer && window.historyEngine) {
             window.historyEngine.undoStack = [];
             window.historyEngine.redoStack = [];
@@ -213,60 +419,74 @@ window.renderPDF = async function(arrayBuffer, append = false, opts) {
 
     let schemaToLoad = null;
 
+    // Project state: Catalog /GAProject (gzip+hex) and/or legacy ---GA-SAVE-STATE--- trailer
     try {
-        // scan raw bytes (no string decode)
-        const bytes = new Uint8Array(arrayBuffer);
-        const markerBytes = new TextEncoder().encode("\n---GA-SAVE-STATE---");
-        
-        let markerIndex = -1;
-        // Search backwards from the end of the file (since our data is at the very bottom)
-        for (let i = bytes.length - markerBytes.length; i >= 0; i--) {
-            let match = true;
-            for (let j = 0; j < markerBytes.length; j++) {
-                if (bytes[i + j] !== markerBytes[j]) {
-                    match = false; break;
+        if (window.GaProjectState && typeof window.GaProjectState.extractProjectStateFromBytes === "function") {
+            const extracted = await window.GaProjectState.extractProjectStateFromBytes(arrayBuffer);
+            if (extracted && extracted.abort) {
+                return; // integrity failure already reported
+            }
+            if (extracted && extracted.schema) {
+                schemaToLoad = extracted.schema;
+                arrayBuffer = extracted.pdfBytes;
+                console.log("[renderPDF] project state source=", extracted.source,
+                    "version=", schemaToLoad.version);
+                if (schemaToLoad.seal) {
+                    console.log(
+                        "[renderPDF] seal purpose=", schemaToLoad.seal.purpose,
+                        "flattened=", !!schemaToLoad.seal.flattened,
+                        "contentHash=", schemaToLoad.seal.contentHash
+                            && schemaToLoad.seal.contentHash.slice(0, 16) + "…",
+                        "originHash=", schemaToLoad.seal.originHash
+                            && schemaToLoad.seal.originHash.slice(0, 16) + "…"
+                    );
+                    if (typeof window.GaProjectState.verifyProjectSeal === "function") {
+                        window.GaProjectState.verifyProjectSeal(schemaToLoad).then((v) => {
+                            console.log("[renderPDF] seal verify:", v.message, v.checks);
+                        }).catch(() => { /* ignore */ });
+                    }
                 }
             }
-            if (match) { markerIndex = i; break; }
+        } else {
+            // Minimal legacy-only fallback if project-state.js failed to load
+            const bytes = new Uint8Array(arrayBuffer);
+            const markerBytes = new TextEncoder().encode("\n---GA-SAVE-STATE---");
+            let markerIndex = -1;
+            for (let i = bytes.length - markerBytes.length; i >= 0; i--) {
+                let match = true;
+                for (let j = 0; j < markerBytes.length; j++) {
+                    if (bytes[i + j] !== markerBytes[j]) { match = false; break; }
+                }
+                if (match) { markerIndex = i; break; }
+            }
+            if (markerIndex !== -1) {
+                const payloadBytes = bytes.slice(markerIndex + markerBytes.length);
+                const delimBytes = new TextEncoder().encode("---HASH-DELIM---");
+                let delimIndex = -1;
+                for (let i = 0; i < payloadBytes.length - delimBytes.length; i++) {
+                    if (payloadBytes.slice(i, i + delimBytes.length).every((v, j) => v === delimBytes[j])) {
+                        delimIndex = i; break;
+                    }
+                }
+                let jsonStr;
+                if (delimIndex !== -1) {
+                    const savedHash = new TextDecoder().decode(payloadBytes.slice(0, delimIndex));
+                    const compressedData = payloadBytes.slice(delimIndex + delimBytes.length);
+                    const actualHash = await window.computeHash(compressedData);
+                    if (actualHash !== savedHash) {
+                        window.customAlert("Project file integrity check failed. The file may be corrupted or tampered with.", "❌ Security Warning");
+                        return;
+                    }
+                    jsonStr = await window.decompressData(compressedData);
+                } else {
+                    jsonStr = new TextDecoder("utf-8").decode(payloadBytes);
+                }
+                schemaToLoad = JSON.parse(jsonStr);
+                arrayBuffer = arrayBuffer.slice(0, markerIndex);
+            }
         }
-
-        if (markerIndex !== -1) {
-			// Extract the JSON payload payload sitting after the marker
-			const payloadBytes = bytes.slice(markerIndex + markerBytes.length);
-			const delimBytes = new TextEncoder().encode("---HASH-DELIM---");
-			let delimIndex = -1;
-			for(let i = 0; i < payloadBytes.length - delimBytes.length; i++) {
-				if(payloadBytes.slice(i, i + delimBytes.length).every((v, j) => v === delimBytes[j])) {
-					delimIndex = i; break;
-				}
-			}
-			
-			const jsonStr = await (async () => {
-				if (delimIndex !== -1) {
-					const savedHash = new TextDecoder().decode(payloadBytes.slice(0, delimIndex));
-					const compressedData = payloadBytes.slice(delimIndex + delimBytes.length);
-
-					// Validate
-					const actualHash = await window.computeHash(compressedData);
-					if (actualHash !== savedHash) {
-						window.customAlert("Project file integrity check failed. The file may be corrupted or tampered with.", "❌ Security Warning");
-						return null; // Return null to indicate failure
-					}
-					const rval = await window.decompressData(compressedData);
-					return rval;
-				} else {
-					window.customAlert("Project file was saved without an Integrity checksum, Edits have been loaded but cannot be verified as genuine.", "❌ Security Warning");
-					return new TextDecoder('utf-8').decode(payloadBytes);
-				}
-			})();
-			if (jsonStr === null) return;
-			
-            schemaToLoad = JSON.parse(jsonStr);
-            // CLEANLY slice the arrayBuffer exactly where the marker starts
-            arrayBuffer = arrayBuffer.slice(0, markerIndex);
-        }
-    } catch (e) { 
-        console.warn("No appended state found or parse error:", e); 
+    } catch (e) {
+        console.warn("No project state found or parse error:", e);
     }
     
     if (!pdfjsLib) { window.customAlert("PDF.js failed to load!", "❌ Engine Error"); return; }
@@ -340,13 +560,14 @@ window.renderPDF = async function(arrayBuffer, append = false, opts) {
             try { delete window._gaPdfPasswordByFingerprint[fpKey]; } catch (_) { /* ignore */ }
         }
 
-        // Big multi-page PDF: let pages roll in (no full-screen dim — that's rude).
-        // Soft gate = save/print blocked; toast shows progress. Multi-file dim is someone else's job.
+        // Large single-PDF: do NOT full-screen dim (user can watch pages stream in).
+        // Soft gate blocks save/print/export until done; chip shows progress.
+        // Multi-file combine still uses showLoading (dim) at a higher layer.
         const totalPages = pdf.numPages || 0;
         const useSoftGate = totalPages >= 2
             && typeof window.beginDocGate === "function"
             && typeof window.endDocGate === "function";
-        // Already full-dimmed? Just rewrite the spinner text, don't double-gate.
+        // If a full dim overlay is already up (multi-file), just update that message.
         const outerDim = window.isAppBusy && window.isAppBusy()
             && window._gaOverlayBusy;
         let ownsGate = false;
@@ -371,22 +592,40 @@ window.renderPDF = async function(arrayBuffer, append = false, opts) {
                 if (wrapper) newWrappers.push(wrapper);
             }
         } finally {
-            // Gate MUST drop here. A stuck isAppBusy is how you get angry support tickets.
+            // Always release our gate — never leave save/print stuck
             if (ownsGate) {
                 try { window.endDocGate(); } catch (_) { /* ignore */ }
             }
             if (!outerDim && typeof window.setDocLoadStatus === "function") {
+                // endDocGate already clears; belt-and-suspenders if gate wasn't used
                 if (!ownsGate) window.setDocLoadStatus(null);
             }
         }
         
-        // Thumbnails: only the tab you're staring at
+        // Thumbnails only for the visible active pane
         if (isActiveViewer && typeof window.syncPageThumbnails === "function") {
             window.syncPageThumbnails();
         }
         if (typeof window.gcSourcePdfBuffers === "function") window.gcSourcePdfBuffers();
 
-        // Session: cache full input (incl. .gapdf trailer) so hard refresh reloads form schema
+        // Origin hash + provenance (always). Logs clearly when no GA project state.
+        if (!append && isActiveViewer && window.GaProjectState
+            && typeof window.GaProjectState.recordDocumentOrigin === "function") {
+            try {
+                await window.GaProjectState.recordDocumentOrigin(
+                    sessionCacheBytes || safeCleanBytes,
+                    {
+                        source: schemaToLoad ? "open-with-state" : "open-plain",
+                        hasProjectState: !!schemaToLoad
+                    }
+                );
+            } catch (e) {
+                console.warn("[renderPDF] recordDocumentOrigin", e);
+            }
+        }
+
+        // Session: cache full input so hard refresh reloads form schema
+        // Prefer the pinned viewer’s doc bag when workspace is available.
         if (!append && window.GaWorkspace && typeof window.GaWorkspace.rememberDocBytes === "function") {
             try {
                 let docForBytes = null;
@@ -423,6 +662,8 @@ window.renderPDF = async function(arrayBuffer, append = false, opts) {
                         importRoot.dataset.formFieldsManaged = "1";
                     }
                 }
+                // Temporarily point APP.DOM.viewer at the import root so applyProjectData
+                // (and helpers that still read the global) hit the correct pane.
                 const prevViewer = APP.DOM && APP.DOM.viewer;
                 if (APP.DOM) APP.DOM.viewer = importRoot;
                 try {

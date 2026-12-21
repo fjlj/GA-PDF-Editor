@@ -20,9 +20,10 @@
     /** @type {Map<string, function(object, {applied?: boolean}): void>} */
     const handlers = new Map();
 
-    // ========================================
+    // -------------------------------------------------------------------------
     // Identity helpers
-    // ========================================
+    // -------------------------------------------------------------------------
+
     function uid(prefix) {
         const p = prefix || "ga";
         if (global.crypto && typeof global.crypto.randomUUID === "function") {
@@ -52,6 +53,36 @@
         }
     }
 
+    /** Live detached DOM nodes that cannot be losslessly rebuilt from outerHTML (e.g. .pageWrapper with <canvas>). */
+    const preservedNodes = new Map();
+
+    function shouldPreserveLiveNode(el) {
+        if (!el || el.nodeType !== 1) return false;
+        if (el.classList && el.classList.contains("pageWrapper")) return true;
+        return !!(el.querySelector && el.querySelector("canvas"));
+    }
+
+    function rememberPreservedNode(el, parentEl) {
+        if (!shouldPreserveLiveNode(el)) return;
+        ensureId(el, el.classList && el.classList.contains("pageWrapper") ? "page" : "ov");
+        const p = parentEl || el.parentElement;
+        if (p) ensureId(p, "pg");
+        preservedNodes.set(el.id, { node: el, parentId: p ? p.id : null });
+    }
+
+    function syncRestoredPageZoom(wrapper) {
+        if (!wrapper || !wrapper.classList || !wrapper.classList.contains("pageWrapper")) return;
+        const zoom = global.currentZoom || 1;
+        const bw = parseFloat(wrapper.dataset && wrapper.dataset.baseWidth);
+        const bh = parseFloat(wrapper.dataset && wrapper.dataset.baseHeight);
+        if (Number.isFinite(bw) && Number.isFinite(bh)) {
+            wrapper.style.width = (bw * zoom) + "px";
+            wrapper.style.height = (bh * zoom) + "px";
+        }
+        const pc = wrapper.querySelector(".pageContainer");
+        if (pc) pc.style.transform = `scale(${zoom})`;
+    }
+
     /**
      * Snapshot a node for CREATE/DELETE invertibility.
      * @param {Element} el
@@ -60,9 +91,10 @@
         if (!el) return null;
         const parent = el.parentElement;
         const next = el.nextElementSibling;
-        ensureId(el, "ov");
+        ensureId(el, el.classList && el.classList.contains("pageWrapper") ? "page" : "ov");
         if (parent) ensureId(parent, "pg");
         if (next) ensureId(next, "sib");
+        rememberPreservedNode(el, parent);
         return {
             targetId: el.id,
             parentId: parent ? parent.id : null,
@@ -97,8 +129,8 @@
         if (snap.width != null) el.style.width = snap.width;
         if (snap.height != null) el.style.height = snap.height;
         if (snap.transform != null) el.style.transform = snap.transform;
-        if (typeof global.syncOverlayChromeRotation === "function") {
-            global.syncOverlayChromeRotation(el);
+        if (typeof global.syncOverlayChrome === "function") {
+            global.syncOverlayChrome(el);
         }
         if (snap.parentId) {
             const parent = byId(snap.parentId);
@@ -106,9 +138,68 @@
         }
     }
 
-    // ========================================
+    // -------------------------------------------------------------------------
+    // Overlay z-stack (owned by the instruction layer, not UI peripherals)
+    // Policy: new stackable overlays land at max(page) + 1; [ / ] use SET_ZINDEX.
+    // -------------------------------------------------------------------------
+
+    const OVERLAY_STACK_SELECTOR = ".overlayImg, .textOverlay, .shapeOverlay, .formFieldOverlay";
+    const OVERLAY_Z_BASE = 10;
+
+    function isStackableOverlay(el) {
+        if (!el || !el.classList) return false;
+        if (el.classList.contains("shape-erase")) return false;
+        return el.classList.contains("overlayImg")
+            || el.classList.contains("textOverlay")
+            || el.classList.contains("shapeOverlay")
+            || el.classList.contains("formFieldOverlay");
+    }
+
+    function getOverlayStackMax(container, excludeEl) {
+        if (!container || !container.querySelectorAll) return OVERLAY_Z_BASE - 1;
+        let max = OVERLAY_Z_BASE - 1;
+        container.querySelectorAll(OVERLAY_STACK_SELECTOR).forEach((node) => {
+            if (node === excludeEl) return;
+            if (node.classList && (node.classList.contains("stencil-box")
+                || node.classList.contains("selection-marquee")
+                || node.classList.contains("shape-erase"))) return;
+            const z = parseInt(node.style && node.style.zIndex, 10);
+            const n = Number.isFinite(z) ? z : OVERLAY_Z_BASE;
+            if (n > max) max = n;
+        });
+        return max;
+    }
+
+    function nextOverlayZIndex(container, excludeEl) {
+        return Math.max(OVERLAY_Z_BASE, getOverlayStackMax(container, excludeEl) + 1);
+    }
+
+    /**
+     * Put el on top of the page stack (or forceZ). Used by build.createNode
+     * and restore paths that skip CREATE_NODE history.
+     */
+    function assignOverlayZIndex(el, container, forceZ) {
+        if (!el) return OVERLAY_Z_BASE;
+        const host = container
+            || el.parentElement
+            || (el.closest && el.closest(".pageContainer"))
+            || null;
+        let z;
+        if (forceZ != null && Number.isFinite(Number(forceZ))) {
+            z = Math.max(1, Math.round(Number(forceZ)));
+        } else if (host) {
+            z = nextOverlayZIndex(host, el);
+        } else {
+            z = OVERLAY_Z_BASE;
+        }
+        el.style.zIndex = String(z);
+        return z;
+    }
+
+    // -------------------------------------------------------------------------
     // Inverse map (time-travel)
-    // ========================================
+    // -------------------------------------------------------------------------
+
     const INVERSE_OPCODE = {
         CREATE_NODE: "DELETE_NODE",
         DELETE_NODE: "CREATE_NODE",
@@ -250,28 +341,51 @@
         }
     }
 
-    // ========================================
+    // -------------------------------------------------------------------------
     // Opcode handlers
-    // ========================================
+    // -------------------------------------------------------------------------
+
     function insertFromSnapshot(snap) {
-        if (!snap || !snap.html || !snap.parentId) return null;
+        if (!snap || !snap.parentId) return null;
         const parent = byId(snap.parentId);
         if (!parent) {
             console.warn("[processor] CREATE_NODE missing parent", snap.parentId);
             return null;
         }
+        const next = snap.nextSiblingId ? byId(snap.nextSiblingId) : null;
+        const preserved = snap.targetId ? preservedNodes.get(snap.targetId) : null;
+        if (preserved && preserved.node && !preserved.node.isConnected) {
+            if (next && next.parentElement === parent) parent.insertBefore(preserved.node, next);
+            else parent.appendChild(preserved.node);
+            syncRestoredPageZoom(preserved.node);
+            return preserved.node;
+        }
+        if (!snap.html) return null;
         const tpl = document.createElement("div");
         tpl.innerHTML = snap.html.trim();
         const node = tpl.firstElementChild;
         if (!node) return null;
         // Preserve id from snapshot
         if (snap.targetId) node.id = snap.targetId;
-        const next = snap.nextSiblingId ? byId(snap.nextSiblingId) : null;
         if (next && next.parentElement === parent) parent.insertBefore(node, next);
         else parent.appendChild(node);
 
-        // Re-bind drag handles if present
-        if (typeof global.makeDraggable === "function") {
+        if (node.classList && node.classList.contains("pageWrapper")) {
+            syncRestoredPageZoom(node);
+            if (typeof global.rehydratePageWrapperCanvas === "function") {
+                try { global.rehydratePageWrapperCanvas(node); } catch (_) { /* ignore */ }
+            }
+        }
+
+        if (node.classList && !node.classList.contains("pageWrapper")
+            && !node.classList.contains("formFieldOverlay")
+            && typeof global.rebindOverlayChrome === "function") {
+            const prevId = node.id;
+            global.rebindOverlayChrome(node);
+            if (prevId) node.id = prevId;
+        } else if (node.classList && !node.classList.contains("shape-erase")
+            && !node.classList.contains("pageWrapper")
+            && typeof global.makeDraggable === "function") {
             const resize = node.querySelector(".resizeHandle");
             const drag = node.querySelector(".textDragHandle");
             try {
@@ -292,7 +406,11 @@
         });
         // If already in DOM (race), skip
         if (snap.targetId && byId(snap.targetId)) return;
-        insertFromSnapshot(snap);
+        const node = insertFromSnapshot(snap);
+        if (node && node.classList && node.classList.contains("pageWrapper")
+            && !(ctx && ctx.silent) && typeof global.syncPageThumbnails === "function") {
+            global.syncPageThumbnails();
+        }
     });
 
     handlers.set("DELETE_NODE", function (inst, ctx) {
@@ -325,7 +443,14 @@
             } catch (_) { /* ignore */ }
         }
         if (ctx && ctx.applied) return;
+        const isPage = !!(el && el.classList && el.classList.contains("pageWrapper"));
+        if (el && shouldPreserveLiveNode(el)) {
+            rememberPreservedNode(el, el.parentElement);
+        }
         if (el) el.remove();
+        if (isPage && !(ctx && ctx.silent) && typeof global.syncPageThumbnails === "function") {
+            global.syncPageThumbnails();
+        }
     });
 
     handlers.set("COMMIT_TRANSFORM", function (inst, ctx) {
@@ -405,14 +530,38 @@
             if (next && next.parentElement === parent) parent.insertBefore(el, next);
             else parent.appendChild(el);
         }
+        if (el.classList && el.classList.contains("pageWrapper")
+            && !(ctx && ctx.silent) && typeof global.syncPageThumbnails === "function") {
+            global.syncPageThumbnails();
+        }
     });
 
     handlers.set("COMPOUND", function (inst, ctx) {
         // Compound steps always re-execute (applied flag is for outer record only)
         const steps = (inst.payload && inst.payload.steps) || [];
+        let touchedPage = false;
         steps.forEach((step) => {
+            if (!touchedPage && step) {
+                const tid = step.targetId || (step.payload && step.payload.targetId);
+                const pre = tid ? byId(tid) : null;
+                if ((pre && pre.classList && pre.classList.contains("pageWrapper"))
+                    || (tid && preservedNodes.has(tid))
+                    || (step.payload && typeof step.payload.html === "string" && step.payload.html.indexOf("pageWrapper") !== -1)) {
+                    touchedPage = true;
+                }
+            }
             execute(step, { applied: false, silent: true });
+            if (!touchedPage && step) {
+                const tid = step.targetId || (step.payload && step.payload.targetId);
+                const post = tid ? byId(tid) : null;
+                if (post && post.classList && post.classList.contains("pageWrapper")) {
+                    touchedPage = true;
+                }
+            }
         });
+        if (touchedPage && !(ctx && ctx.silent) && typeof global.syncPageThumbnails === "function") {
+            global.syncPageThumbnails();
+        }
     });
 
     handlers.set("SET_ZINDEX", function (inst, ctx) {
@@ -447,14 +596,21 @@
         if (typeof global.renderTableGrid === "function" && el.classList.contains("shape-table")) {
             try { global.renderTableGrid(el); } catch (_) { /* ignore */ }
         }
+        if (typeof global.renderArrowSvg === "function" && el.classList.contains("shape-arrow")) {
+            try { global.renderArrowSvg(el); } catch (_) { /* ignore */ }
+        }
+        if (typeof global.renderInkSvg === "function" && el.classList.contains("shape-ink")) {
+            try { global.renderInkSvg(el); } catch (_) { /* ignore */ }
+        }
         if (typeof global.syncPageThumbnails === "function" && el.classList.contains("pageWrapper")) {
             try { global.syncPageThumbnails(); } catch (_) { /* ignore */ }
         }
     });
 
-    // ========================================
+    // -------------------------------------------------------------------------
     // Public API
-    // ========================================
+    // -------------------------------------------------------------------------
+
     /**
      * Execute an instruction (route to handler). Does not touch history.
      * @param {object} inst
@@ -543,7 +699,27 @@
      * Convenience builders used by UI peripherals.
      */
     const build = {
-        createNode(el, name) {
+        /**
+         * Snapshot a newly created overlay for the instruction tape.
+         * Stack policy: stackable overlays get max(page)+1 unless opts say otherwise.
+         * @param {Element} el
+         * @param {string} [name]
+         * @param {{ forceZ?: number, preserveZ?: boolean }} [opts]
+         *   forceZ     — use this z (restore with known order)
+         *   preserveZ  — leave style.zIndex alone (already correct)
+         */
+        createNode(el, name, opts) {
+            const options = opts && typeof opts === "object" ? opts : {};
+            if (el && isStackableOverlay(el) && !options.preserveZ) {
+                const host = el.parentElement
+                    || (el.closest && el.closest(".pageContainer"))
+                    || null;
+                if (options.forceZ != null && Number.isFinite(Number(options.forceZ))) {
+                    assignOverlayZIndex(el, host, options.forceZ);
+                } else {
+                    assignOverlayZIndex(el, host);
+                }
+            }
             const snap = snapshotNode(el);
             return {
                 opcode: "CREATE_NODE",
@@ -690,7 +866,23 @@
         snapshotNode,
         snapshotTransform,
         applyTransformSnapshot,
+        // Stack API (single source of truth for layer order policy)
+        OVERLAY_Z_BASE,
+        OVERLAY_STACK_SELECTOR,
+        isStackableOverlay,
+        getOverlayStackMax,
+        nextOverlayZIndex,
+        assignOverlayZIndex,
         build,
+        getPreservedNodes: () => Array.from(preservedNodes.values()).map((e) => e.node),
+        clearPreservedNodesForParent: (parentId) => {
+            if (!parentId) return;
+            for (const [k, entry] of preservedNodes.entries()) {
+                if (entry && entry.parentId === parentId && entry.node && !entry.node.isConnected) {
+                    preservedNodes.delete(k);
+                }
+            }
+        },
         opcodes: Object.keys(INVERSE_OPCODE)
     };
 

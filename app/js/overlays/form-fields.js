@@ -26,6 +26,213 @@ window.formFieldTypeFromMode = function(mode) {
     }
 };
 
+/**
+ * True when a form signature has been signed (DOM shell or export snapshot).
+ * Used for export flatten, print, and skipping empty fillable name lines.
+ */
+window.isFormSignatureFieldSigned = function(elOrField) {
+    if (!elOrField) return false;
+    // DOM element
+    if (elOrField.dataset) {
+        if ((elOrField.dataset.fieldType || "") !== "signature") return false;
+        if (elOrField.dataset.sigImage) return true;
+        if (elOrField.dataset.sigAttestation) return true;
+        const v = String(elOrField.dataset.defaultValue || "").trim();
+        return !!(v && v.indexOf("data:image") !== 0);
+    }
+    // Snapshot object from serializeFormFieldElement
+    if ((elOrField.fieldType || "") !== "signature") return false;
+    if (elOrField.signatureImage) return true;
+    if (elOrField.signatureAttestation) return true;
+    const v = String(elOrField.defaultValue || "").trim();
+    return !!(v && v.indexOf("data:image") !== 0);
+};
+
+/**
+ * Mid-length hash for burned-in captions (matches on-screen caption density).
+ */
+window.shortHashForCaption = function(hex) {
+    const s = String(hex || "").replace(/[^0-9a-fA-F]/g, "");
+    if (s.length < 20) return s || "";
+    // ASCII ellipsis only — StandardFonts.Helvetica is WinAnsi
+    return s.slice(0, 16) + "..." + s.slice(-8);
+};
+
+/**
+ * Burn signed form-signature appearance into the PDF page (ink + caption).
+ * Not a fillable FT:Sig — visual + audit-friendly text for any reader / print.
+ *
+ * @param {*} pdfDoc
+ * @param {*} page pdf-lib page
+ * @param {object} f field snapshot (serializeFormFieldElement shape)
+ * @param {{ x:number, y:number, width:number, height:number }} box PDF media box
+ * @param {*} [font] embedded Helvetica (optional)
+ * @returns {Promise<boolean>}
+ */
+window.stampSignedFormSignatureOnPdfPage = async function(pdfDoc, page, f, box, font) {
+    if (!pdfDoc || !page || !f || !box) return false;
+    const PDFLibNS = window.PDFLib || (typeof PDFLib !== "undefined" ? PDFLib : null);
+    const rgb = PDFLibNS && PDFLibNS.rgb ? PDFLibNS.rgb : null;
+
+    const att = f.signatureAttestation || null;
+    let name = String(
+        (att && att.signedName) || f.defaultValue || ""
+    ).trim();
+    if (name.indexOf("data:image") === 0) name = (att && att.signedName) || "";
+    const when = (att && att.signedAt && typeof window.formatSignatureCaptionTime === "function")
+        ? window.formatSignatureCaptionTime(att.signedAt)
+        : (att && att.signedAt ? String(att.signedAt).slice(0, 16).replace("T", " ") : "");
+    const originFull = (att && att.originHash) ? String(att.originHash) : "";
+    const attFull = (att && att.attestationHash)
+        ? String(att.attestationHash)
+        : (f.signatureAttestationHash ? String(f.signatureAttestationHash) : "");
+    const originShort = window.shortHashForCaption(originFull);
+    const attShort = window.shortHashForCaption(attFull);
+
+    const x = Number(box.x) || 0;
+    const y = Number(box.y) || 0;
+    const w = Math.max(8, Number(box.width) || 80);
+    const h = Math.max(12, Number(box.height) || 40);
+    const pad = 2;
+
+    // Build caption lines first so we can size the strip (avoid stacked baselines)
+    let primary = name || "Signed";
+    if (att && att.attested !== false) primary += "  [OK]";
+    if (when) primary += "  " + when;
+    primary = primary.replace(/[^\x20-\x7E]/g, "?").slice(0, 120);
+
+    const captionLines = [];
+    captionLines.push({ text: primary, kind: "primary" });
+    if (originShort) captionLines.push({ text: ("doc " + originShort).slice(0, 90), kind: "meta" });
+    if (attShort) captionLines.push({ text: ("sig " + attShort).slice(0, 90), kind: "meta" });
+
+    const primarySize = 6.2;
+    const metaSize = 5.2;
+    // Baseline-to-baseline must exceed font size or glyphs overlap
+    const lineGap = 7.2;
+    const captionPadY = 2.5;
+    const nLines = Math.max(1, captionLines.length);
+    const neededCaptionH = captionPadY * 2
+        + primarySize
+        + Math.max(0, nLines - 1) * lineGap
+        + 1.5;
+
+    // Prefer enough room for all lines; leave at least ~45% of box for ink
+    let captionH = Math.min(h * 0.48, Math.max(neededCaptionH, 18));
+    if (h - captionH < Math.min(24, h * 0.4)) {
+        captionH = Math.max(neededCaptionH * 0.85, h - Math.min(28, h * 0.55));
+    }
+    captionH = Math.min(h - 10, Math.max(14, captionH));
+    const inkH = Math.max(8, h - captionH);
+
+    // Soft background so ink is readable on busy pages
+    try {
+        if (rgb) {
+            page.drawRectangle({
+                x: x,
+                y: y,
+                width: w,
+                height: h,
+                color: rgb(1, 1, 1),
+                opacity: 0.92,
+                borderColor: rgb(0.75, 0.8, 0.85),
+                borderWidth: 0.5
+            });
+            // Divider under ink
+            page.drawLine({
+                start: { x: x, y: y + captionH },
+                end: { x: x + w, y: y + captionH },
+                thickness: 0.4,
+                color: rgb(0.7, 0.75, 0.8),
+                opacity: 0.9
+            });
+        }
+    } catch (_) { /* ignore */ }
+
+    // Ink / name image in upper region
+    let drewInk = false;
+    const imgData = f.signatureImage || null;
+    if (imgData && typeof imgData === "string" && imgData.indexOf("data:image") === 0) {
+        try {
+            const comma = imgData.indexOf(",");
+            const meta = imgData.slice(0, Math.max(0, comma));
+            const b64 = comma >= 0 ? imgData.slice(comma + 1) : "";
+            const bin = atob(b64);
+            const bytes = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+            let embedded = null;
+            if (/image\/jpe?g/i.test(meta)) {
+                embedded = await pdfDoc.embedJpg(bytes);
+            } else {
+                // default PNG (cursive canvas export is usually png)
+                embedded = await pdfDoc.embedPng(bytes);
+            }
+            if (embedded) {
+                const iw = embedded.width || 1;
+                const ih = embedded.height || 1;
+                const maxW = w - pad * 2;
+                const maxH = inkH - pad * 2;
+                const scale = Math.min(maxW / iw, maxH / ih, 1);
+                const dw = Math.max(1, iw * scale);
+                const dh = Math.max(1, ih * scale);
+                const ix = x + pad + (maxW - dw) / 2;
+                const iy = y + captionH + pad + (maxH - dh) / 2;
+                page.drawImage(embedded, { x: ix, y: iy, width: dw, height: dh });
+                drewInk = true;
+            }
+        } catch (e) {
+            console.warn("[stampSignedFormSignature] image embed failed", e && e.message);
+        }
+    }
+
+    if (!drewInk && name && font) {
+        try {
+            const size = Math.min(18, Math.max(10, inkH * 0.45));
+            page.drawText(name, {
+                x: x + pad + 2,
+                y: y + captionH + Math.max(4, (inkH - size) / 2),
+                size,
+                font,
+                color: rgb ? rgb(0.05, 0.15, 0.35) : undefined,
+                maxWidth: w - pad * 2 - 4
+            });
+            drewInk = true;
+        } catch (e) {
+            console.warn("[stampSignedFormSignature] name text failed", e && e.message);
+        }
+    }
+
+    // Caption: draw top → bottom inside strip (PDF y is baseline)
+    // Never clamp every line to y+2 — that stacked doc/sig on one baseline.
+    if (font && captionLines.length) {
+        const inkColor = rgb ? rgb(0.12, 0.16, 0.22) : undefined;
+        const metaColor = rgb ? rgb(0.35, 0.4, 0.48) : undefined;
+        try {
+            // First baseline just below top of caption strip
+            let cy = y + captionH - captionPadY - primarySize * 0.75;
+            const minY = y + 1.5;
+            for (let i = 0; i < captionLines.length; i++) {
+                const line = captionLines[i];
+                const size = line.kind === "primary" ? primarySize : metaSize;
+                if (cy < minY) break;
+                page.drawText(line.text, {
+                    x: x + pad + 1,
+                    y: cy,
+                    size,
+                    font,
+                    color: line.kind === "primary" ? inkColor : metaColor,
+                    maxWidth: w - pad * 2
+                });
+                cy -= lineGap;
+            }
+        } catch (e) {
+            console.warn("[stampSignedFormSignature] caption failed", e && e.message);
+        }
+    }
+
+    return drewInk || !!(name || originShort || attShort);
+};
+
 window.nextFormFieldSerial = window.nextFormFieldSerial || 1;
 
 window.cssEscape = function(value) {
@@ -82,10 +289,120 @@ window.getFormFieldOverlays = function(root) {
     return scope.querySelectorAll(".formFieldOverlay");
 };
 
-window.defaultFormFieldSize = function(type) {
+window.defaultFormFieldSize = function(type, opts) {
     if (type === "checkbox" || type === "radio") return { w: 22, h: 22 };
     if (type === "signature") return { w: 200, h: 56 };
+    // Multiline needs vertical room so PDF readers / PDF.js render a real text area
+    if (opts && opts.multiline) return { w: 220, h: 72 };
     return { w: 180, h: 28 };
+};
+
+/** Minimum sensible height once Multi is enabled (single-line defaults are too short). */
+window.FORM_FIELD_MULTILINE_MIN_H = 56;
+
+/**
+ * Rebuild the Editor fill surface so multiline / fontSize / defaultValue changes
+ * are reflected immediately (createFormFieldOverlay only builds it once).
+ */
+window.rebuildFormFieldFillSurface = function(el) {
+    if (!el || !el.classList || !el.classList.contains("formFieldOverlay")) return null;
+    const old = el.querySelector(".form-field-fill");
+    if (old) old.remove();
+    const fill = window.buildFormFieldFillSurface(el);
+    // Keep fill first so it sits under design chrome but still hit-tests in Editor
+    el.insertBefore(fill, el.firstChild);
+    return fill;
+};
+
+/**
+ * Apply text-field visual options to the designer shell (hint + fill control).
+ * Call after Multi / Aa / default-value controls change.
+ */
+window.syncFormFieldTextAppearance = function(el) {
+    if (!el) return;
+    const multi = el.dataset.multiline === "1";
+    const fontSize = Math.max(6, parseFloat(el.dataset.fontSize) || 12);
+    const def = el.dataset.defaultValue || "";
+
+    const hint = el.querySelector(".form-field-hint");
+    if (hint) {
+        hint.textContent = def
+            ? def
+            : (multi ? "Multiline text field" : "Text field");
+        hint.style.whiteSpace = multi ? "pre-wrap" : "nowrap";
+        hint.style.fontSize = Math.min(fontSize, 14) + "px";
+    }
+
+    // Swap input ↔ textarea and re-apply font size / value
+    const prevCtrl = el.querySelector(".form-field-fill-control");
+    const needTextarea = multi;
+    const isTextarea = prevCtrl && prevCtrl.tagName === "TEXTAREA";
+    const isInput = prevCtrl && prevCtrl.tagName === "INPUT" && prevCtrl.type === "text";
+    if (!prevCtrl || (needTextarea && !isTextarea) || (!needTextarea && !isInput)) {
+        window.rebuildFormFieldFillSurface(el);
+        return;
+    }
+    prevCtrl.style.fontSize = fontSize + "px";
+    if (prevCtrl.value !== def && document.activeElement !== prevCtrl) {
+        prevCtrl.value = def;
+    }
+};
+
+/**
+ * Propagate a filled value to all other designer form fields in the same document
+ * that share the same fieldName and compatible fieldType (text/checkbox/dropdown).
+ */
+window.syncSiblingFormFieldValues = function(sourceEl, value) {
+    if (!sourceEl || !sourceEl.dataset) return;
+    const name = sourceEl.dataset.fieldName;
+    const type = sourceEl.dataset.fieldType || "text";
+    if (!name || type === "radio" || type === "signature") return;
+
+    const normType = (type === "multiline") ? "text" : type;
+    const scope = sourceEl.closest(".doc-viewer")
+        || (typeof window.getActiveViewer === "function" && window.getActiveViewer())
+        || document;
+
+    const matches = scope.querySelectorAll(`.formFieldOverlay[data-field-name="${window.cssEscape(name)}"]`);
+    matches.forEach((sib) => {
+        if (sib === sourceEl) return;
+        const sibType = sib.dataset.fieldType || "text";
+        const sibNorm = (sibType === "multiline") ? "text" : sibType;
+        if (sibNorm !== normType) return;
+
+        if (normType === "checkbox") {
+            const checked = value === true || value === "1" || value === "true" || value === "Yes";
+            sib.dataset.defaultValue = checked ? "1" : "";
+            const ctrl = sib.querySelector(".form-field-fill-control");
+            if (ctrl && ctrl.type === "checkbox") ctrl.checked = checked;
+            const defChk = sib.querySelector(".form-field-controls .form-field-check-label input[type='checkbox']");
+            if (defChk) defChk.checked = checked;
+        } else if (normType === "dropdown") {
+            const strVal = value != null ? String(value) : "";
+            sib.dataset.defaultValue = strVal;
+            const ctrl = sib.querySelector(".form-field-fill-control");
+            if (ctrl && ctrl.tagName === "SELECT") {
+                const hasOpt = Array.from(ctrl.options).some(o => o.value === strVal);
+                if (hasOpt || strVal === "") ctrl.value = strVal;
+            }
+        } else {
+            const strVal = value != null ? String(value) : "";
+            sib.dataset.defaultValue = strVal;
+            const ctrl = sib.querySelector(".form-field-fill-control");
+            if (ctrl && document.activeElement !== ctrl) {
+                ctrl.value = strVal;
+            }
+            const hint = sib.querySelector(".form-field-hint");
+            if (hint) {
+                const multi = sib.dataset.multiline === "1";
+                hint.textContent = strVal || (multi ? "Multiline text field" : "Text field");
+            }
+            const defInp = sib.querySelector(".form-field-controls input[placeholder='Default value']");
+            if (defInp && document.activeElement !== defInp) {
+                defInp.value = strVal;
+            }
+        }
+    });
 };
 
 /**
@@ -100,7 +417,7 @@ window.buildFormFieldFillSurface = function(el) {
     fill.addEventListener("pointerdown", e => e.stopPropagation());
 
     const name = el.dataset.fieldName || "field";
-    const fontSize = Math.max(8, parseFloat(el.dataset.fontSize) || 12);
+    const fontSize = Math.max(6, parseFloat(el.dataset.fontSize) || 12);
     const def = el.dataset.defaultValue || "";
 
     if (type === "checkbox") {
@@ -110,6 +427,7 @@ window.buildFormFieldFillSurface = function(el) {
         input.checked = def === "1" || def === "true" || def === "Yes";
         input.addEventListener("change", () => {
             el.dataset.defaultValue = input.checked ? "1" : "";
+            window.syncSiblingFormFieldValues(el, input.checked);
             if (typeof window.logProjectAudit === "function") {
                 window.logProjectAudit("FIELD_FILLED", {
                     fieldName: el.dataset.fieldName,
@@ -173,6 +491,7 @@ window.buildFormFieldFillSurface = function(el) {
         });
         sel.addEventListener("change", () => {
             el.dataset.defaultValue = sel.value;
+            window.syncSiblingFormFieldValues(el, sel.value);
             if (typeof window.logProjectAudit === "function") {
                 window.logProjectAudit("FIELD_FILLED", {
                     fieldName: el.dataset.fieldName,
@@ -183,43 +502,81 @@ window.buildFormFieldFillSurface = function(el) {
         });
         fill.appendChild(sel);
     } else if (type === "signature") {
+        // Signature *line* for forms: stores a typed name (and optional preview image).
+        // Exports as a normal text field — browsers ignore PDF digital-signature (FT:Sig) widgets.
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "form-field-fill-control form-field-fill-sig";
-        btn.textContent = def ? "Signed" : "Click to sign…";
+        const labelOf = (v) => {
+            const s = String(v || "").trim();
+            if (!s) return "Click to sign…";
+            if (s.indexOf("data:image") === 0) return "Signed ✓";
+            return s.length > 28 ? s.slice(0, 26) + "…" : s;
+        };
+        btn.textContent = labelOf(def);
+        if (def && def.indexOf("data:image") === 0) {
+            btn.style.backgroundImage = "url(" + def + ")";
+            btn.style.backgroundSize = "contain";
+            btn.style.backgroundRepeat = "no-repeat";
+            btn.style.backgroundPosition = "center";
+            btn.style.color = "transparent";
+        }
         btn.addEventListener("click", () => {
             if (typeof window.openSignatureForFormField === "function") {
                 window.openSignatureForFormField(el, btn);
-            } else {
-                const sigName = window.prompt("Type name for signature (or leave blank to clear):", def || "");
-                if (sigName === null) return;
-                el.dataset.defaultValue = sigName;
-                btn.textContent = sigName ? "Signed" : "Click to sign…";
-                if (typeof window.logProjectAudit === "function") {
-                    window.logProjectAudit("FIELD_FILLED", {
-                        fieldName: el.dataset.fieldName,
-                        fieldType: "signature",
-                        value: sigName ? "(signed)" : ""
-                    });
-                }
+                return;
             }
+            // Fallback if signature module missing: prompt + attestation text
+            const attest = window.GA_SIGNATURE_ATTESTATION_TEXT
+                || "I attest that I am the person signing this field.";
+            const ok = window.confirm(attest + "\n\nClick OK to continue, then enter your name.");
+            if (!ok) return;
+            const sigName = window.prompt(
+                "Type name for this signature line (blank clears):",
+                (def && def.indexOf("data:image") !== 0) ? def : ""
+            );
+            if (sigName === null) return;
+            Promise.resolve(
+                window.applySignatureToFormField
+                    ? window.applySignatureToFormField(el, btn, sigName, null, { method: "prompt" })
+                    : null
+            ).then(() => {
+                if (!window.applySignatureToFormField) {
+                    el.dataset.defaultValue = sigName;
+                    btn.textContent = labelOf(sigName);
+                }
+            });
         });
         fill.appendChild(btn);
+        // Restore caption if this field was already signed (project reload / rebuild fill)
+        if (el.dataset.sigAttestation && typeof window.renderFormSignatureAttestationCaption === "function") {
+            window.renderFormSignatureAttestationCaption(el, fill);
+        }
     } else {
-        const multi = el.dataset.multiline === "1";
+        // text / multiline (and unknown → text)
+        const multi = el.dataset.multiline === "1" || type === "multiline";
         const input = document.createElement(multi ? "textarea" : "input");
         if (!multi) input.type = "text";
         input.className = "form-field-fill-control";
         input.value = def;
         input.style.fontSize = fontSize + "px";
         if (multi) {
-            input.rows = 2;
+            // Grow with the shell height so multi-line is obvious while filling
+            input.rows = Math.max(2, Math.round((parseFloat(el.style.height) || 72) / (fontSize * 1.3)));
         }
+        let focusStartVal = def;
+        input.addEventListener("focus", () => {
+            focusStartVal = el.dataset.defaultValue || "";
+        });
+        input.addEventListener("input", () => {
+            el.dataset.defaultValue = input.value;
+            window.syncSiblingFormFieldValues(el, input.value);
+        });
         // Commit on blur (not every keystroke) so the rolling log stays useful
         input.addEventListener("blur", () => {
-            const prev = el.dataset.defaultValue || "";
             el.dataset.defaultValue = input.value;
-            if (prev !== input.value && typeof window.logProjectAudit === "function") {
+            window.syncSiblingFormFieldValues(el, input.value);
+            if (focusStartVal !== input.value && typeof window.logProjectAudit === "function") {
                 window.logProjectAudit("FIELD_FILLED", {
                     fieldName: el.dataset.fieldName,
                     fieldType: multi ? "text_multiline" : "text",
@@ -238,28 +595,38 @@ window.buildFormFieldFillSurface = function(el) {
  */
 window.createFormFieldOverlay = function(container, opts = {}) {
     const type = opts.type || "text";
-    const defaults = window.defaultFormFieldSize(type);
+    const multiline = !!(opts.multiline || type === "multiline");
+    // Normalize "multiline" type (from native import) to text + flag
+    const fieldType = type === "multiline" ? "text" : type;
+    const defaults = window.defaultFormFieldSize(fieldType, { multiline });
     const x = opts.x ?? 40;
     const y = opts.y ?? 40;
     const w = opts.w ?? defaults.w;
     const h = opts.h ?? defaults.h;
 
     const el = document.createElement("div");
-    el.className = `formFieldOverlay form-field-${type}` + (opts.activate === false ? "" : " overlay-active");
+    el.className = `formFieldOverlay form-field-${fieldType}` + (opts.activate === false ? "" : " overlay-active");
     el.id = opts.id || crypto.randomUUID();
-    el.dataset.fieldType = type;
-    el.dataset.fieldName = opts.fieldName || window.generateFormFieldName(type);
+    el.dataset.fieldType = fieldType;
+    el.dataset.fieldName = opts.fieldName || window.generateFormFieldName(fieldType);
     el.dataset.required = opts.required ? "1" : "0";
-    el.dataset.multiline = opts.multiline ? "1" : "0";
+    el.dataset.multiline = multiline ? "1" : "0";
     el.dataset.defaultValue = opts.defaultValue != null ? String(opts.defaultValue) : "";
-    el.dataset.fontSize = String(opts.fontSize || 12);
+    el.dataset.fontSize = String(
+        Number.isFinite(parseFloat(opts.fontSize)) && parseFloat(opts.fontSize) > 0
+            ? Math.round(parseFloat(opts.fontSize))
+            : 12
+    );
     if (opts.nativeId) el.dataset.nativeId = String(opts.nativeId);
-    // Original widget /Rect. Export reuses it when the shell has not been moved.
+    // Original widget rectangle in PDF user space. Export uses it unchanged
+    // when the designer shell has not been moved, so fill-only saves stay put.
     if (opts.pdfRect && opts.pdfRect.length >= 4) {
         const pr = opts.pdfRect.slice(0, 4).map((n) => Number(n));
-        if (pr.every((n) => Number.isFinite(n))) el.dataset.pdfRect = pr.join(",");
+        if (pr.every((n) => Number.isFinite(n))) {
+            el.dataset.pdfRect = pr.join(",");
+        }
     }
-    if (opts.importBox && Number.isFinite(Number(opts.importBox.x))) {
+    if (opts.importBox && Number.isFinite(opts.importBox.x)) {
         el.dataset.importBox = [opts.importBox.x, opts.importBox.y, opts.importBox.w, opts.importBox.h].join(",");
     } else if (el.dataset.pdfRect) {
         el.dataset.importBox = [x, y, w, h].join(",");
@@ -271,14 +638,14 @@ window.createFormFieldOverlay = function(container, opts = {}) {
     if (opts.maxLen > 0) el.dataset.maxLen = String(parseInt(opts.maxLen, 10));
     if (opts.comb) el.dataset.comb = "1";
 
-    if (type === "dropdown") {
+    if (fieldType === "dropdown") {
         const options = Array.isArray(opts.options) && opts.options.length
             ? opts.options
             : ["Option 1", "Option 2", "Option 3"];
         el.dataset.options = JSON.stringify(options);
     }
 
-    if (type === "radio") {
+    if (fieldType === "radio") {
         el.dataset.optionValue = opts.optionValue
             || window.generateRadioOptionValue(el.dataset.fieldName);
         // defaultValue "1" means this radio is the group's default selection
@@ -296,39 +663,39 @@ window.createFormFieldOverlay = function(container, opts = {}) {
     const badge = document.createElement("span");
     badge.className = "form-field-badge";
     badge.textContent =
-        type === "checkbox" ? "☑" :
-        type === "radio" ? "◉" :
-        type === "dropdown" ? "▾" :
-        type === "signature" ? "✍" :
+        fieldType === "checkbox" ? "☑" :
+        fieldType === "radio" ? "◉" :
+        fieldType === "dropdown" ? "▾" :
+        fieldType === "signature" ? "✍" :
         "T";
 
     const label = document.createElement("span");
     label.className = "form-field-label";
-    label.textContent = type === "radio"
+    label.textContent = fieldType === "radio"
         ? `${el.dataset.fieldName} · ${el.dataset.optionValue}`
         : el.dataset.fieldName;
 
-    if (type === "checkbox") {
+    if (fieldType === "checkbox") {
         body.innerHTML = `<span class="form-field-check-box"></span>`;
         body.appendChild(badge);
-    } else if (type === "radio") {
+    } else if (fieldType === "radio") {
         body.innerHTML = `<span class="form-field-radio-dot"></span>`;
         body.appendChild(badge);
         const radioHint = document.createElement("span");
         radioHint.className = "form-field-hint";
         radioHint.style.display = "none"; // keep dataset-driven label on controls
         body.appendChild(label);
-    } else if (type === "dropdown") {
+    } else if (fieldType === "dropdown") {
         body.append(badge, label);
         const chev = document.createElement("span");
         chev.className = "form-field-chevron";
         chev.textContent = "▼";
         body.appendChild(chev);
-    } else if (type === "signature") {
+    } else if (fieldType === "signature") {
         body.append(badge, label);
         const hint = document.createElement("span");
         hint.className = "form-field-hint";
-        hint.textContent = "Click to sign (in PDF reader)";
+        hint.textContent = "Signature name line";
         body.appendChild(hint);
     } else {
         body.append(badge, label);
@@ -337,6 +704,7 @@ window.createFormFieldOverlay = function(container, opts = {}) {
         hint.textContent = el.dataset.defaultValue
             ? el.dataset.defaultValue
             : (el.dataset.multiline === "1" ? "Multiline text field" : "Text field");
+        if (el.dataset.multiline === "1") hint.style.whiteSpace = "pre-wrap";
         body.appendChild(hint);
     }
 
@@ -359,9 +727,20 @@ window.createFormFieldOverlay = function(container, opts = {}) {
     }
 
     if (opts.pushHistory !== false && window.GaProcessor) {
+        // Stack: max+1 (or forceZ when restoring a known order into history)
+        const createOpts = (opts.zIndex != null && Number.isFinite(Number(opts.zIndex)))
+            ? { forceZ: opts.zIndex }
+            : undefined;
         window.GaProcessor.commit(
-            window.GaProcessor.build.createNode(el, `Add form field (${type})`)
+            window.GaProcessor.build.createNode(el, `Add form field (${fieldType})`, createOpts)
         );
+    } else if (window.GaProcessor && typeof window.GaProcessor.assignOverlayZIndex === "function") {
+        // No history tape (e.g. project restore) — still apply stack policy here
+        if (opts.zIndex != null && Number.isFinite(Number(opts.zIndex))) {
+            window.GaProcessor.assignOverlayZIndex(el, container, opts.zIndex);
+        } else {
+            window.GaProcessor.assignOverlayZIndex(el, container);
+        }
     }
 
     return el;
@@ -389,35 +768,58 @@ window.buildFormFieldControls = function(el) {
     nameInput.className = "form-field-name-input";
     nameInput.title = type === "radio"
         ? "Radio group name (shared by buttons in the same group)"
-        : "PDF field name (unique)";
+        : "PDF field name (matching names auto-populate together)";
     nameInput.placeholder = type === "radio" ? "group_name" : "field_name";
     nameInput.value = el.dataset.fieldName || "";
     nameInput.style.width = type === "radio" ? "100px" : "110px";
 
     nameInput.addEventListener("change", () => {
         const next = window.sanitizeFormFieldName(nameInput.value);
+        const docScope = el.closest(".doc-viewer")
+            || (typeof window.getActiveViewer === "function" && window.getActiveViewer())
+            || document;
+        const normType = (type === "multiline") ? "text" : type;
 
-        if (type !== "radio") {
-            const clash = document.querySelector(
-                `.formFieldOverlay[data-field-name="${window.cssEscape(next)}"]:not([id="${window.cssEscape(el.id)}"])`
-            );
-            // Allow multiple radios to share a name; other types must be unique
-            if (clash && clash.dataset.fieldType !== "radio") {
-                window.customAlert(`Field name "${next}" is already used. Pick another.`);
-                nameInput.value = el.dataset.fieldName;
-                return;
-            }
-            // Also block non-radio colliding with an existing radio group name used only by radios? OK either way.
-            if (clash && clash.dataset.fieldType === "radio" && type !== "radio") {
-                window.customAlert(`"${next}" is a radio group name. Pick another field name.`);
-                nameInput.value = el.dataset.fieldName;
-                return;
-            }
+        const clashes = Array.from(docScope.querySelectorAll(
+            `.formFieldOverlay[data-field-name="${window.cssEscape(next)}"]:not([id="${window.cssEscape(el.id)}"])`
+        ));
+        const incompatible = clashes.find(c => {
+            const cType = c.dataset.fieldType || "text";
+            const cNorm = (cType === "multiline") ? "text" : cType;
+            if (normType === "signature" || cNorm === "signature") return true;
+            return cNorm !== normType;
+        });
+        if (incompatible) {
+            const incType = incompatible.dataset.fieldType || "other";
+            window.customAlert(`Field name "${next}" is already used by a ${incType} field. Pick another name.`);
+            nameInput.value = el.dataset.fieldName;
+            return;
         }
 
         el.dataset.fieldName = next;
         nameInput.value = next;
         window.refreshFormFieldLabel(el);
+
+        // Sync values with matching same-type siblings
+        if (type !== "radio" && type !== "signature" && clashes.length > 0) {
+            const existingWithVal = clashes.find(c => (c.dataset.defaultValue || "") !== "");
+            const currentVal = el.dataset.defaultValue || "";
+            if (existingWithVal && !currentVal) {
+                const val = existingWithVal.dataset.defaultValue || "";
+                el.dataset.defaultValue = val;
+                if (typeof window.syncFormFieldTextAppearance === "function" && normType === "text") {
+                    window.syncFormFieldTextAppearance(el);
+                } else {
+                    window.rebuildFormFieldFillSurface(el);
+                }
+                const defInp = el.querySelector(".form-field-controls input[placeholder='Default value']");
+                if (defInp) defInp.value = val;
+                const defChk = el.querySelector(".form-field-controls .form-field-check-label input[type='checkbox']");
+                if (defChk && normType === "checkbox") defChk.checked = (val === "1");
+            } else if (currentVal) {
+                window.syncSiblingFormFieldValues(el, normType === "checkbox" ? (currentVal === "1") : currentVal);
+            }
+        }
     });
 
     controls.appendChild(nameInput);
@@ -486,12 +888,17 @@ window.buildFormFieldControls = function(el) {
         fontSizeInput.min = "6";
         fontSizeInput.max = "72";
         fontSizeInput.value = el.dataset.fontSize || "12";
-        fontSizeInput.title = "Font size in the PDF";
+        fontSizeInput.title = "Font size in the PDF (and Editor fill preview)";
         fontSizeInput.className = "form-field-size-input";
-        fontSizeInput.addEventListener("change", () => {
+        const applyFontSize = () => {
             el.dataset.fontSize = String(Math.max(6, parseInt(fontSizeInput.value, 10) || 12));
             fontSizeInput.value = el.dataset.fontSize;
-        });
+            if (typeof window.syncFormFieldTextAppearance === "function") {
+                window.syncFormFieldTextAppearance(el);
+            }
+        };
+        fontSizeInput.addEventListener("change", applyFontSize);
+        fontSizeInput.addEventListener("input", applyFontSize);
         const fsLabel = document.createElement("span");
         fsLabel.className = "form-field-size-label";
         fsLabel.textContent = "Aa";
@@ -499,13 +906,29 @@ window.buildFormFieldControls = function(el) {
 
         const multiLabel = document.createElement("label");
         multiLabel.className = "form-field-check-label";
-        multiLabel.title = "Multiline text";
+        multiLabel.title = "Multiline text (textarea in Editor + PDF Multiline flag on export)";
         multiLabel.innerHTML = `<input type="checkbox" ${el.dataset.multiline === "1" ? "checked" : ""}> Multi`;
         multiLabel.querySelector("input").addEventListener("change", (e) => {
-            el.dataset.multiline = e.target.checked ? "1" : "0";
-            const hint = el.querySelector(".form-field-hint");
-            if (hint && !el.dataset.defaultValue) {
-                hint.textContent = e.target.checked ? "Multiline text field" : "Text field";
+            const on = !!e.target.checked;
+            el.dataset.multiline = on ? "1" : "0";
+            // Grow short single-line shells so multi-line is usable
+            if (on) {
+                const minH = window.FORM_FIELD_MULTILINE_MIN_H || 56;
+                const curH = parseFloat(el.style.height) || el.offsetHeight || 0;
+                if (curH < minH) {
+                    el.style.height = minH + "px";
+                    // W/H are first two .form-field-size-input; Aa is the third
+                    const sizeInputs = controls.querySelectorAll("input.form-field-size-input");
+                    if (sizeInputs[1] && sizeInputs[1] !== fontSizeInput) {
+                        sizeInputs[1].value = String(Math.round(minH));
+                    }
+                    if (typeof window.syncNativeWidgetGeometryFromDesigner === "function") {
+                        window.syncNativeWidgetGeometryFromDesigner(el);
+                    }
+                }
+            }
+            if (typeof window.syncFormFieldTextAppearance === "function") {
+                window.syncFormFieldTextAppearance(el);
             }
         });
 
@@ -517,11 +940,10 @@ window.buildFormFieldControls = function(el) {
         defInput.style.width = "100px";
         defInput.addEventListener("change", () => {
             el.dataset.defaultValue = defInput.value;
-            const hint = el.querySelector(".form-field-hint");
-            if (hint) {
-                hint.textContent = defInput.value
-                    || (el.dataset.multiline === "1" ? "Multiline text field" : "Text field");
+            if (typeof window.syncFormFieldTextAppearance === "function") {
+                window.syncFormFieldTextAppearance(el);
             }
+            window.syncSiblingFormFieldValues(el, defInput.value);
         });
 
         controls.append(fsLabel, fontSizeInput, multiLabel, defInput);
@@ -555,6 +977,9 @@ window.buildFormFieldControls = function(el) {
         defLabel.innerHTML = `<input type="checkbox" ${el.dataset.defaultValue === "1" ? "checked" : ""}> Default on`;
         defLabel.querySelector("input").addEventListener("change", (e) => {
             el.dataset.defaultValue = e.target.checked ? "1" : "0";
+            const fillChk = el.querySelector(".form-field-fill-control");
+            if (fillChk && fillChk.type === "checkbox") fillChk.checked = !!e.target.checked;
+            window.syncSiblingFormFieldValues(el, !!e.target.checked);
         });
         controls.appendChild(defLabel);
     }
@@ -610,8 +1035,11 @@ window.buildFormFieldControls = function(el) {
         const note = document.createElement("span");
         note.className = "form-field-check-label";
         note.style.color = "#5b21b6";
-        note.textContent = "Sign in PDF reader";
-        note.title = "Creates a signature widget. Recipients sign with their PDF app (not a certificate crypto API here).";
+        note.textContent = "Name line + attestation";
+        note.title = "In Editor fill mode: signer attests identity; name, time, and browser/device "
+            + "details are stored in project state for audit/seal. "
+            + "Exports as a fillable text field (browsers ignore PDF FT:Sig). "
+            + "Page ink stamp: Insert Signature (N).";
         controls.appendChild(note);
     }
 
@@ -643,6 +1071,26 @@ window.serializeFormFieldElement = function(el) {
         try { options = JSON.parse(el.dataset.options || "[]"); } catch (_) { options = []; }
     }
     const box = window.readFormFieldBox(el);
+    const zRaw = parseInt(el.style && el.style.zIndex, 10);
+    let signatureAttestation = null;
+    if (type === "signature" && el.dataset.sigAttestation) {
+        try {
+            signatureAttestation = JSON.parse(el.dataset.sigAttestation);
+        } catch (_) {
+            signatureAttestation = null;
+        }
+    }
+    // Do not put huge data:image into schema defaultValue for seals; name only for export text
+    let defaultValue = el.dataset.defaultValue || "";
+    if (defaultValue.indexOf("data:image") === 0) {
+        defaultValue = (signatureAttestation && signatureAttestation.signedName)
+            || "";
+    }
+    // Ink bitmap lives separately (needed for Export PDF / print / project restore)
+    const signatureImage = (type === "signature" && el.dataset.sigImage
+        && String(el.dataset.sigImage).indexOf("data:image") === 0)
+        ? String(el.dataset.sigImage)
+        : null;
     return {
         type: "formField",
         fieldType: type,
@@ -654,12 +1102,17 @@ window.serializeFormFieldElement = function(el) {
         h: box.h,
         required: el.dataset.required === "1",
         multiline: el.dataset.multiline === "1",
-        defaultValue: el.dataset.defaultValue || "",
+        defaultValue,
         fontSize: parseFloat(el.dataset.fontSize) || 12,
         optionValue: el.dataset.optionValue || "",
         options,
         nativeId: el.dataset.nativeId || null,
         importedNative: el.dataset.importedNative || null,
+        zIndex: Number.isFinite(zRaw) ? zRaw : null,
+        // Full attestation (UA, time, hash) — included in project schema → schemaHash seal
+        signatureAttestation: signatureAttestation,
+        signatureAttestationHash: el.dataset.sigAttestationHash || null,
+        signatureImage: signatureImage,
         pdfRect: window.parseNumberList ? window.parseNumberList(el.dataset.pdfRect, 4) : null,
         importBox: window.parseImportBox ? window.parseImportBox(el.dataset.importBox) : null,
         textAlign: (el.dataset.textAlign != null && el.dataset.textAlign !== "")
@@ -731,10 +1184,11 @@ window.collectDesignerFormFieldsFromWrappers = function(wrappers) {
         if (viewer && viewer.querySelectorAll) {
             viewer.querySelectorAll(".formFieldOverlay").forEach((el) => {
                 if (assigned.has(el)) return;
+                const host = el.closest && el.closest(".pageWrapper");
+                if (host && list.indexOf(host) < 0) return; // belongs to another page outside this export subset
                 const f = window.serializeFormFieldElement(el);
                 if (!f) return;
                 let pageIndex = 0;
-                const host = el.closest && el.closest(".pageWrapper");
                 if (host) {
                     const idx = list.indexOf(host);
                     if (idx >= 0) pageIndex = idx;
@@ -920,6 +1374,7 @@ window.restoreFormFieldOverlay = function(container, obj) {
         pushHistory: false,
         activate: false,
         nativeId: obj.nativeId || null,
+        zIndex: obj.zIndex,
         pdfRect: obj.pdfRect || null,
         importBox: obj.importBox || null,
         textAlign: obj.textAlign,
@@ -929,6 +1384,43 @@ window.restoreFormFieldOverlay = function(container, obj) {
     if (el && obj.importedNative) el.dataset.importedNative = "1";
     // Always treat restored fields that have a nativeId as imported twins
     if (el && obj.nativeId) el.dataset.importedNative = "1";
+
+    // Restore signature ink + attestation (audit) from project schema
+    if (el && (obj.fieldType || "") === "signature") {
+        if (obj.signatureImage && String(obj.signatureImage).indexOf("data:image") === 0) {
+            el.dataset.sigImage = String(obj.signatureImage);
+            const btn = el.querySelector(".form-field-fill-sig");
+            if (btn) {
+                btn.style.backgroundImage = "url(" + obj.signatureImage + ")";
+                btn.style.backgroundSize = "contain";
+                btn.style.backgroundRepeat = "no-repeat";
+                btn.style.backgroundPosition = "center";
+                btn.style.color = "transparent";
+                const nm = (obj.signatureAttestation && obj.signatureAttestation.signedName)
+                    || obj.defaultValue
+                    || "Signed ✓";
+                btn.textContent = nm;
+            }
+        }
+        if (obj.signatureAttestation) {
+            try {
+                el.dataset.sigAttestation = typeof obj.signatureAttestation === "string"
+                    ? obj.signatureAttestation
+                    : JSON.stringify(obj.signatureAttestation);
+            } catch (_) { /* ignore */ }
+            if (obj.signatureAttestationHash) {
+                el.dataset.sigAttestationHash = obj.signatureAttestationHash;
+            } else if (obj.signatureAttestation && obj.signatureAttestation.attestationHash) {
+                el.dataset.sigAttestationHash = obj.signatureAttestation.attestationHash;
+            }
+        } else if (obj.signatureAttestationHash) {
+            el.dataset.sigAttestationHash = obj.signatureAttestationHash;
+        }
+        if (typeof window.renderFormSignatureAttestationCaption === "function"
+            && (el.dataset.sigAttestation || el.dataset.sigImage || el.dataset.defaultValue)) {
+            window.renderFormSignatureAttestationCaption(el);
+        }
+    }
 
     const page = container && container.closest(".pageWrapper");
     if (el && page && page.dataset.pdfFingerprint) {
@@ -1178,38 +1670,97 @@ window.getOrCreateRadioGroup = function(form, name) {
 };
 
 /**
+ * Ensure /DA has a Tf operator and the requested font size (Acrobat-style).
+ * pdf-lib's setFontSize throws if /DA is missing or has no Tf — we seed DA first.
+ * Matches GA-PAN.pdf pattern: "0 g /Helv 10 Tf" (or explicit size, never buried).
+ */
+window.applyPdfTextFieldDaAndSize = function(tf, fontSize, font) {
+    const size = Math.max(6, parseFloat(fontSize) || 12);
+    const fontName = (font && font.name) ? String(font.name) : "Helv";
+    try {
+        let da = "";
+        try { da = tf.acroField.getDefaultAppearance() || ""; } catch (_) { da = ""; }
+        if (!da || !/Tf/.test(da)) {
+            // Seed a full DA so setFontSize / readers have something to work with
+            tf.acroField.setDefaultAppearance(`0 0 0 rg /${fontName} ${size} Tf`);
+        } else {
+            // Prefer API when DA already has Tf (after addToPage appearances)
+            try {
+                tf.setFontSize(size);
+            } catch (_) {
+                tf.acroField.setDefaultAppearance(`0 0 0 rg /${fontName} ${size} Tf`);
+            }
+            return size;
+        }
+        try { tf.setFontSize(size); } catch (_) { /* DA already seeded */ }
+    } catch (e) {
+        console.warn("[applyPdfTextFieldDaAndSize]", e && e.message);
+    }
+    return size;
+};
+
+/**
+ * Multiline + scrolling flags for a pdf-lib text field (Ff bit 13 = 4096).
+ */
+window.applyPdfTextFieldMultiline = function(tf, multiline) {
+    if (!tf) return false;
+    const want = !!multiline;
+    try {
+        if (want) {
+            tf.enableMultiline();
+            try { tf.enableScrolling(); } catch (_) { /* optional */ }
+        } else {
+            tf.disableMultiline();
+        }
+        return !!tf.isMultiline() === want;
+    } catch (e) {
+        console.warn("[applyPdfTextFieldMultiline]", e && e.message);
+        // Last resort: set Ff bit directly (AcroTextFlags.Multiline = 1 << 12 = 4096)
+        try {
+            if (tf.acroField && typeof tf.acroField.setFlagTo === "function") {
+                tf.acroField.setFlagTo(4096, want);
+            }
+        } catch (_) { /* ignore */ }
+        return want;
+    }
+};
+
+/**
  * pdf-lib throws "No /DA entry" if setFontSize is called before appearances exist.
- * Order: create → addToPage → setText → updateAppearances → setFontSize → updateAppearances.
+ * Order: create → enableMultiline → addToPage(+font) → setText → DA/size → updateAppearances.
  * Appearances never throw out — only create/addToPage can fail the embed.
  */
 window.embedPdfTextField = function(form, page, name, box, opts = {}) {
     const tf = form.createTextField(name);
-    try {
-        if (opts.multiline) tf.enableMultiline();
-    } catch (_) { /* ignore */ }
-    tf.addToPage(page, window.acroWidgetBoxOptions(box));
+    const multiline = !!(opts.multiline);
+    window.applyPdfTextFieldMultiline(tf, multiline);
+
+    const font = opts.font || null;
+    tf.addToPage(page, window.acroWidgetBoxOptions(box, font ? { font } : null));
+
     const text = opts.defaultValue != null ? String(opts.defaultValue) : "";
     window.applyPdfTextFieldLayout(tf, opts);
     try { tf.setText(text); } catch (_) { /* ignore */ }
 
-    const font = opts.font || null;
     const size = Math.max(6, parseFloat(opts.fontSize) || 12);
-
+    window.applyPdfTextFieldDaAndSize(tf, size, font);
     if (font) {
         try { tf.updateAppearances(font); } catch (_) { /* ignore */ }
-        try {
-            tf.setFontSize(size);
-            tf.updateAppearances(font);
-        } catch (_) { /* ignore */ }
+        // Re-assert size after appearance layout (layout can rewrite /DA)
+        window.applyPdfTextFieldDaAndSize(tf, size, font);
+        try { tf.updateAppearances(font); } catch (_) { /* ignore */ }
     }
+    // Re-assert multiline after appearance work (never lose the flag)
+    window.applyPdfTextFieldMultiline(tf, multiline);
     return tf;
 };
 
 /**
- * Create one field + put a widget on the page. Returns true on success.
+ * Create one field + put a widget on the page. Returns the pdf-lib field object (or "signed-pending-stamp").
+ * If existingField is provided, attaches an additional widget to that shared field.
  * If addToPage rejects the box, retries with a safe on-page rectangle.
  */
-window.embedOneFormField = function(form, pdfDoc, page, f, box, font, name) {
+window.embedOneFormField = function(form, pdfDoc, page, f, box, font, name, existingField = null) {
     const type = f.fieldType || "text";
 
     // Repair Annots before every addToPage (strip may have deleted the key)
@@ -1251,67 +1802,94 @@ window.embedOneFormField = function(form, pdfDoc, page, f, box, font, name) {
     };
 
     if (type === "checkbox") {
-        const cb = form.createCheckBox(name);
+        const cb = existingField || form.createCheckBox(name);
         addWithFallback(cb, (b) => cb.addToPage(page, window.acroWidgetBoxOptions(b)));
-        try {
-            if (f.defaultValue === "1") cb.check();
-            else cb.uncheck();
-        } catch (_) { /* ignore */ }
-        return true;
+        if (!existingField || f.defaultValue === "1") {
+            try {
+                if (f.defaultValue === "1") cb.check();
+                else if (!existingField) cb.uncheck();
+            } catch (_) { /* ignore */ }
+        }
+        return cb;
     }
     if (type === "dropdown") {
-        const dd = form.createDropdown(name);
+        const dd = existingField || form.createDropdown(name);
         const opts = (f.options && f.options.length) ? f.options : ["Option 1"];
-        try { dd.addOptions(opts); } catch (_) { /* ignore */ }
-        addWithFallback(dd, (b) => dd.addToPage(page, window.acroWidgetBoxOptions(b)));
-        try {
-            if (f.defaultValue && opts.includes(f.defaultValue)) dd.select(f.defaultValue);
-            else if (opts[0]) dd.select(opts[0]);
-        } catch (_) { /* ignore */ }
-        window.applyPdfTextFieldLayout(dd, f);
-        if (font) {
-            try { dd.updateAppearances(font); } catch (_) { /* ignore */ }
+        if (!existingField) {
+            try { dd.addOptions(opts); } catch (_) { /* ignore */ }
         }
-        return true;
+        addWithFallback(dd, (b) => {
+            dd.addToPage(page, window.acroWidgetBoxOptions(b, font ? { font } : null));
+        });
+        if (!existingField) {
+            try {
+                if (f.defaultValue && opts.includes(f.defaultValue)) dd.select(f.defaultValue);
+                else if (opts[0]) dd.select(opts[0]);
+            } catch (_) { /* ignore */ }
+            window.applyPdfTextFieldLayout(dd, f);
+            const size = Math.max(6, parseFloat(f.fontSize) || 12);
+            try {
+                window.applyPdfTextFieldDaAndSize(dd, size, font);
+            } catch (_) { /* dropdown may not support same DA helper path */ }
+            if (font) {
+                try { dd.updateAppearances(font); } catch (_) { /* ignore */ }
+                try {
+                    if (typeof dd.setFontSize === "function") dd.setFontSize(size);
+                    dd.updateAppearances(font);
+                } catch (_) { /* ignore */ }
+            }
+        }
+        return dd;
     }
     if (type === "signature") {
-        try {
-            window.createPdfSignatureField(pdfDoc, page, name, box);
-            return true;
-        } catch (sigErr) {
-            console.warn("[embedOneFormField] signature→text", name, sigErr && sigErr.message);
-            // fall through to text with same name — signature create may have partially failed
+        // Signed fields are burned in via stampSignedFormSignatureOnPdfPage (async path).
+        // Unsigned: fillable name line (not FT:Sig — browsers ignore crypto Sig widgets).
+        if (typeof window.isFormSignatureFieldSigned === "function"
+            && window.isFormSignatureFieldSigned(f)) {
+            // Caller (embedAllFormFields) should stamp appearance; sync path is a no-op marker.
+            return "signed-pending-stamp";
         }
-        // If signature registered the name, text create will throw; use unique suffix
-        let textName = name;
-        try {
-            if (form.getFieldMaybe && form.getFieldMaybe(name)) textName = name + "_txt";
-        } catch (_) { /* ignore */ }
-        window.embedPdfTextField(form, page, textName, box, {
-            multiline: false, fontSize: f.fontSize || 12, defaultValue: "", font
+        let textVal = f.defaultValue != null ? String(f.defaultValue) : "";
+        if (textVal.indexOf("data:image") === 0) textVal = "";
+        return window.embedPdfTextField(form, page, name, box, {
+            multiline: false,
+            fontSize: f.fontSize || 12,
+            defaultValue: textVal,
+            font
         });
-        return true;
     }
 
     // text / multiline / unknown — create + addToPage with fallback
-    const tf = form.createTextField(name);
-    try {
-        if (f.multiline || type === "multiline") tf.enableMultiline();
-    } catch (_) { /* ignore */ }
-    addWithFallback(tf, (b) => tf.addToPage(page, window.acroWidgetBoxOptions(b)));
-    window.applyPdfTextFieldLayout(tf, f);
-    try { tf.setText(f.defaultValue != null ? String(f.defaultValue) : ""); } catch (_) { /* ignore */ }
-    if (font) {
-        try { tf.updateAppearances(font); } catch (_) { /* ignore */ }
+    const multiline = !!(f.multiline || type === "multiline");
+    const size = Math.max(6, parseFloat(f.fontSize) || 12);
+    const tf = existingField || form.createTextField(name);
+    if (!existingField) {
+        window.applyPdfTextFieldMultiline(tf, multiline);
+    }
+    addWithFallback(tf, (b) => {
+        tf.addToPage(page, window.acroWidgetBoxOptions(b, font ? { font } : null));
+    });
+    if (!existingField) {
+        window.applyPdfTextFieldLayout(tf, f);
+        try { tf.setText(f.defaultValue != null ? String(f.defaultValue) : ""); } catch (_) { /* ignore */ }
+        window.applyPdfTextFieldDaAndSize(tf, size, font);
+        if (font) {
+            try { tf.updateAppearances(font); } catch (_) { /* ignore */ }
+            // Appearance layout can rewrite /DA — re-apply size, then refresh once more
+            window.applyPdfTextFieldDaAndSize(tf, size, font);
+            try { tf.updateAppearances(font); } catch (_) { /* ignore */ }
+        }
+        // Never lose Multiline flag after appearance updates
+        window.applyPdfTextFieldMultiline(tf, multiline);
+    } else if (f.defaultValue) {
         try {
-            tf.setFontSize(Math.max(6, parseFloat(f.fontSize) || 12));
-            tf.updateAppearances(font);
+            if (!tf.getText()) tf.setText(String(f.defaultValue));
         } catch (_) { /* ignore */ }
     }
-    return true;
+    return tf;
 };
 
-// === Workspace: Editor vs Form mode ===
+// --- Workspace: Editor vs Form mode ---
 window.applyWorkspaceMode = function(opts = {}) {
     const mode = APP.workspaceMode === "form" ? "form" : "editor";
     APP.workspaceMode = mode;
@@ -1391,6 +1969,10 @@ window.refreshToolModeOptionsForWorkspace = function() {
         // Some browsers ignore optgroup.hidden — also collapse label via disabled
         group.disabled = !anyVisible;
     });
+
+    if (typeof window.syncSavedSignatureMenu === "function") {
+        window.syncSavedSignatureMenu();
+    }
 
     // If current value is hidden, fall back to select
     const current = select.querySelector(`option[value="${CSS.escape ? CSS.escape(select.value) : select.value}"]`);
@@ -1484,10 +2066,19 @@ window.withCaptureSafeAppearance = async function(fn) {
  * @param {ParentNode[]|NodeList} wrappers .pageWrapper list aligned with pdf pages
  * @param {*} [font] optional embedded font for appearances
  * @param {{ pageIndex: number, fields: object[] }[]} [precollectedJobs] optional snapshot (native fallback)
- * @returns {Promise<number>} widgets written
+ * @param {{ burnSignedSignatures?: boolean }} [opts]
+ *   burnSignedSignatures: true on Export PDF — ink+caption burned, no AcroForm widget.
+ *   false/omit on Save Project — keep a fillable name line (schema still holds full sign state).
+ * @returns {Promise<{ widgets: number, stamped: number, failed: number, designerTotal: number, acroEligible: number }>}
  */
-window.embedAllFormFields = async function(pdfDoc, wrappers, font, precollectedJobs) {
-    if (!pdfDoc) return 0;
+window.embedAllFormFields = async function(pdfDoc, wrappers, font, precollectedJobs, opts) {
+    const emptyResult = () => ({
+        widgets: 0, stamped: 0, failed: 0, designerTotal: 0, acroEligible: 0
+    });
+    if (!pdfDoc) return emptyResult();
+
+    const options = (opts && typeof opts === "object") ? opts : {};
+    const burnSigned = !!options.burnSignedSignatures;
 
     let pageJobs = Array.isArray(precollectedJobs) && precollectedJobs.length
         ? precollectedJobs
@@ -1501,6 +2092,17 @@ window.embedAllFormFields = async function(pdfDoc, wrappers, font, precollectedJ
         pageJobs = window.collectNativeFormFieldsFromWrappers(wrappers) || [];
     }
     const designerTotal = pageJobs.reduce((n, j) => n + (j.fields ? j.fields.length : 0), 0);
+    let signedEligible = 0;
+    pageJobs.forEach((j) => {
+        (j.fields || []).forEach((f) => {
+            if (f.fieldType === "signature"
+                && typeof window.isFormSignatureFieldSigned === "function"
+                && window.isFormSignatureFieldSigned(f)) {
+                signedEligible++;
+            }
+        });
+    });
+    const acroEligible = Math.max(0, designerTotal - (burnSigned ? signedEligible : 0));
     console.log(
         "[embedAllFormFields] snapshot fields=", designerTotal,
         "pagesWithFields=", pageJobs.length,
@@ -1518,13 +2120,13 @@ window.embedAllFormFields = async function(pdfDoc, wrappers, font, precollectedJ
     );
 
     if (designerTotal === 0) {
-        return 0;
+        return emptyResult();
     }
 
     const pages = pdfDoc.getPages();
     if (!pages || !pages.length) {
         console.error("[embedAllFormFields] pdfDoc has 0 pages");
-        return 0;
+        return emptyResult();
     }
 
     // Full strip of old widgets/AcroForm, then brand-new getForm().
@@ -1541,7 +2143,7 @@ window.embedAllFormFields = async function(pdfDoc, wrappers, font, precollectedJ
         form = pdfDoc.getForm(); // creates fresh catalog AcroForm after strip
     } catch (e) {
         console.error("[embedAllFormFields] getForm failed", e);
-        return 0;
+        return emptyResult();
     }
 
     // pdf-lib addToPage requires page.normalizedEntries().Annots to be an array.
@@ -1551,11 +2153,16 @@ window.embedAllFormFields = async function(pdfDoc, wrappers, font, precollectedJ
     }
 
     let count = 0;
+    let stampedCount = 0;
     let failCount = 0;
     const usedNames = new Set();
     const radioDefaults = new Map();
     const radioGroups = new Map();
     const radioSrcToName = new Map();
+    /** @type {Map<string, { pdfField: any, pdfName: string }>} */
+    const sharedFields = new Map();
+    /** @type {Map<string, { multiline: boolean, fontSize: number }>} */
+    const embeddedTextOpts = new Map();
 
     const uniqueName = (raw) => {
         let name = "ga_" + window.sanitizeFormFieldName(raw);
@@ -1590,6 +2197,7 @@ window.embedAllFormFields = async function(pdfDoc, wrappers, font, precollectedJ
             const bh = parseFloat(w.dataset.baseHeight);
             if (Number.isFinite(bw) && bw > 0) visualW = bw;
             if (Number.isFinite(bh) && bh > 0) visualH = bh;
+            // CSS was laid out with PDF.js /Rotate, stored on the wrapper.
             if (w.dataset.pageRotate != null && w.dataset.pageRotate !== "") {
                 const pr = parseInt(w.dataset.pageRotate, 10);
                 if (Number.isFinite(pr)) rotation = pr;
@@ -1676,18 +2284,86 @@ window.embedAllFormFields = async function(pdfDoc, wrappers, font, precollectedJ
 
         for (const f of job.fields) {
             if (f.fieldType === "radio") continue;
-            const name = uniqueName(f.fieldName);
+            const rawType = f.fieldType || "text";
+            const normType = (rawType === "multiline") ? "text" : rawType;
+            const isShareable = normType === "text" || normType === "checkbox" || normType === "dropdown";
+            const shareKey = isShareable
+                ? (window.sanitizeFormFieldName(f.fieldName) + "::" + normType)
+                : null;
+            const existingShared = shareKey ? sharedFields.get(shareKey) : null;
+            const name = existingShared ? existingShared.pdfName : uniqueName(f.fieldName);
             const box = window.cssBoxToPdfBox(f, pdfW, pdfH, { rotation, visualW, visualH, viewBox });
             try {
-                window.embedOneFormField(form, pdfDoc, page, f, box, font, name);
+                const isSignedSig = f.fieldType === "signature"
+                    && typeof window.isFormSignatureFieldSigned === "function"
+                    && window.isFormSignatureFieldSigned(f);
+
+                // Export PDF: burn ink + caption; do NOT create AcroForm (avoids re-import stack)
+                if (isSignedSig && burnSigned
+                    && typeof window.stampSignedFormSignatureOnPdfPage === "function") {
+                    const ok = await window.stampSignedFormSignatureOnPdfPage(
+                        pdfDoc, page, f, box, font
+                    );
+                    if (ok) stampedCount++;
+                    else failCount++;
+                    continue;
+                }
+
+                // Save Project / unsigned: fillable name line (not FT:Sig)
+                if (isSignedSig && !burnSigned) {
+                    let textVal = f.defaultValue != null ? String(f.defaultValue) : "";
+                    if (textVal.indexOf("data:image") === 0) {
+                        textVal = (f.signatureAttestation && f.signatureAttestation.signedName) || "";
+                    }
+                    if (!textVal && f.signatureAttestation && f.signatureAttestation.signedName) {
+                        textVal = String(f.signatureAttestation.signedName);
+                    }
+                    window.embedPdfTextField(form, page, name, box, {
+                        multiline: false,
+                        fontSize: f.fontSize || 12,
+                        defaultValue: textVal,
+                        font
+                    });
+                    count++;
+                    continue;
+                }
+
+                const emb = window.embedOneFormField(
+                    form, pdfDoc, page, f, box, font, name,
+                    existingShared ? existingShared.pdfField : null
+                );
+                if (emb === "signed-pending-stamp") {
+                    // Should not hit when burnSigned handled above; treat as stamp fallback
+                    if (burnSigned && typeof window.stampSignedFormSignatureOnPdfPage === "function") {
+                        const ok = await window.stampSignedFormSignatureOnPdfPage(
+                            pdfDoc, page, f, box, font
+                        );
+                        if (ok) stampedCount++;
+                        else failCount++;
+                    } else {
+                        failCount++;
+                    }
+                    continue;
+                }
+                if (shareKey && !existingShared && emb && typeof emb === "object") {
+                    sharedFields.set(shareKey, { pdfField: emb, pdfName: name });
+                }
+                if (!existingShared && (f.fieldType === "text" || f.fieldType === "multiline" || f.fieldType === "dropdown" || !f.fieldType)) {
+                    embeddedTextOpts.set(name, {
+                        multiline: !!(f.multiline || f.fieldType === "multiline"),
+                        fontSize: Math.max(6, parseFloat(f.fontSize) || 12)
+                    });
+                }
                 count++;
             } catch (err) {
                 failCount++;
-                // Field may already be on the form without a page widget — try remove
-                try {
-                    const orphan = form.getFieldMaybe && form.getFieldMaybe(name);
-                    if (orphan && form.removeField) form.removeField(orphan);
-                } catch (_) { /* ignore */ }
+                // Field may already be on the form without a page widget — try remove (only if not shared)
+                if (!existingShared) {
+                    try {
+                        const orphan = form.getFieldMaybe && form.getFieldMaybe(name);
+                        if (orphan && form.removeField) form.removeField(orphan);
+                    } catch (_) { /* ignore */ }
+                }
                 console.warn(
                     "[embedAllFormFields] failed",
                     name,
@@ -1707,6 +2383,40 @@ window.embedAllFormFields = async function(pdfDoc, wrappers, font, precollectedJ
         console.warn("[embedAllFormFields] updateFieldAppearances", e);
     }
 
+    // Final pass: layout can rewrite /DA — re-stamp multiline + font size from snapshot
+    // so Acrobat / PDF.js see the same options the designer set (matches GA-PAN style).
+    try {
+        for (const [name, want] of embeddedTextOpts) {
+            let field = null;
+            try {
+                field = form.getFieldMaybe
+                    ? form.getFieldMaybe(name)
+                    : form.getField(name);
+            } catch (_) { field = null; }
+            if (!field) continue;
+            try {
+                if (typeof field.enableMultiline === "function") {
+                    window.applyPdfTextFieldMultiline(field, want.multiline);
+                }
+            } catch (_) { /* ignore */ }
+            try {
+                window.applyPdfTextFieldDaAndSize(field, want.fontSize, font);
+            } catch (_) { /* ignore */ }
+            if (font && typeof field.updateAppearances === "function") {
+                try { field.updateAppearances(font); } catch (_) { /* ignore */ }
+                try { window.applyPdfTextFieldDaAndSize(field, want.fontSize, font); } catch (_) { /* ignore */ }
+                // Multiline after last appearance write
+                try {
+                    if (typeof field.enableMultiline === "function") {
+                        window.applyPdfTextFieldMultiline(field, want.multiline);
+                    }
+                } catch (_) { /* ignore */ }
+            }
+        }
+    } catch (e) {
+        console.warn("[embedAllFormFields] final option re-stamp", e);
+    }
+
     // Truth: fields on the form that have at least one widget on a page
     let live = 0;
     let withWidgets = 0;
@@ -1723,30 +2433,88 @@ window.embedAllFormFields = async function(pdfDoc, wrappers, font, precollectedJ
         });
     } catch (_) { live = -1; }
 
-    // Prefer real widget count; fall back to our success counter
+    // Prefer real widget count; fall back to our AcroForm success counter (not stamps)
     const written = withWidgets > 0 ? withWidgets : count;
     console.log(
-        "[embedAllFormFields] wrote=", written,
+        "[embedAllFormFields] widgets=", written,
+        "stampedSigs=", stampedCount,
+        "burnSigned=", burnSigned,
         "okSteps=", count,
         "failed=", failCount,
         "form.getFields()=", live,
-        "fieldsWithPageWidgets=", withWidgets
+        "fieldsWithPageWidgets=", withWidgets,
+        "acroEligible=", acroEligible,
+        "designerTotal=", designerTotal
     );
 
-    if (written === 0 && designerTotal > 0) {
+    if (written === 0 && acroEligible > 0) {
         console.error(
-            "[embedAllFormFields] DOM had", designerTotal,
-            "designer field(s) but 0 page widgets — see failed logs above"
+            "[embedAllFormFields] expected", acroEligible,
+            "AcroForm field(s) but 0 page widgets — see failed logs above"
         );
     }
-    return written;
+    return {
+        widgets: written,
+        stamped: stampedCount,
+        failed: failCount,
+        designerTotal,
+        acroEligible
+    };
+};
+
+/**
+ * Drop signed form-signature shells from export schema so reopening Export PDF
+ * does not re-import a fillable field on top of burned-in ink.
+ * Optionally records a lightweight burnedSignatures[] audit list on the schema.
+ * @param {object} schema
+ * @returns {number} number of signed signature overlays removed
+ */
+window.stripBurnedSignedSignaturesFromSchema = function(schema) {
+    if (!schema || !Array.isArray(schema.pages)) return 0;
+    const burned = [];
+    let removed = 0;
+    schema.pages.forEach((p, pageIndex) => {
+        if (!p || !Array.isArray(p.overlays)) return;
+        const kept = [];
+        p.overlays.forEach((o) => {
+            if (!o) return;
+            const isSigField = (o.type === "formField" || o.fieldType)
+                && (o.fieldType === "signature" || o.type === "signature");
+            const signed = isSigField
+                && typeof window.isFormSignatureFieldSigned === "function"
+                && window.isFormSignatureFieldSigned(o);
+            if (signed) {
+                removed++;
+                burned.push({
+                    pageIndex: pageIndex,
+                    fieldName: o.fieldName || null,
+                    fieldId: o.id || null,
+                    signedName: (o.signatureAttestation && o.signatureAttestation.signedName)
+                        || o.defaultValue
+                        || null,
+                    signedAt: (o.signatureAttestation && o.signatureAttestation.signedAt) || null,
+                    attestationHash: (o.signatureAttestation && o.signatureAttestation.attestationHash)
+                        || o.signatureAttestationHash
+                        || null,
+                    originHash: (o.signatureAttestation && o.signatureAttestation.originHash) || null,
+                    burnedIn: true
+                });
+                return; // omit from overlays
+            }
+            kept.push(o);
+        });
+        p.overlays = kept;
+    });
+    if (burned.length) {
+        schema.burnedSignatures = burned;
+    }
+    return removed;
 };
 
 /** @deprecated per-page helper — prefer embedAllFormFields */
 window.embedFormFieldsOnPage = async function(pdfDoc, page, container, font) {
     // Minimal compatibility: wrap single page
-    const fakeWrapper = (container && container.closest && container.closest(".pageWrapper"))
-        || { querySelector: () => container, querySelectorAll: (sel) => container ? container.querySelectorAll(sel) : [] };
+    const fakeWrapper = { querySelector: () => container };
     // Need page index match — not reliable alone; callers should use embedAllFormFields
     const form = pdfDoc.getForm();
     const fields = window.serializeFormFieldsFromContainer(container);
